@@ -1,0 +1,25 @@
+{
+  "name": "signalk-voyage-simulator",
+  "version": "1.0.0",
+  "description": "SignalK plugin to simulate boat voyages for testing other plugins",
+  "main": "plugin/index.js",
+  "keywords": [
+    "signalk-node-server-plugin",
+    "signalk-category-utility",
+    "signalk",
+    "simulator",
+    "voyage",
+    "testing"
+  ],
+  "author": "",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": ""
+  },
+  "dependencies": {},
+  "engines": {
+    "node": ">=14.0.0"
+  },
+  "signalk-plugin-enabled-by-default": false
+}
