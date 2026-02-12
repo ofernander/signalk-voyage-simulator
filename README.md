@@ -1,4 +1,4 @@
-# SignalK Voyage Simulator
+# signalk-voyage-simulator
 
 A SignalK plugin that simulates realistic boat voyages for testing other plugins and applications.
 
