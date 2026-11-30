@@ -1,35 +1,37 @@
-/**
- * SignalK SignalK-Voyage-Simulator Plugin
- * Main entry point
- */
-
 const schema = require('./lib/schema');
 const VoyageSimulator = require('./lib/simulator');
 
 module.exports = function (app) {
-  let plugin = {};
-  let simulator = null;
+  const plugin = {
+    id: 'signalk-voyage-simulator',
+    name: 'SignalK-Voyage-Simulator',
+    description: 'Simulates a sailing voyage and publishes it to SignalK for plugin and app testing.',
 
-  plugin.id = 'signalk-voyage-simulator';
-  plugin.name = 'SignalK-Voyage-Simulator';
-  plugin.description = 'Simulates boat voyages for plugin testing';
+    schema: schema,
+    uiSchema: {},
 
-  plugin.schema = schema;
+    simulator: null,
 
-  plugin.start = function (options) {
-    app.debug('SignalK-Voyage-Simulator plugin starting');
+    start: function (options) {
+      app.debug('Starting voyage simulator plugin');
 
-    // Create and start simulator
-    simulator = new VoyageSimulator(app, options);
-    simulator.start();
-  };
+      try {
+        plugin.simulator = new VoyageSimulator(app, options || {});
+        plugin.simulator.start();
+      } catch (error) {
+        app.setPluginError(`Startup error: ${error.message}`);
+        app.error('Voyage simulator startup error:', error);
+      }
+    },
 
-  plugin.stop = function () {
-    app.debug('SignalK-Voyage-Simulator plugin stopping');
-    
-    if (simulator) {
-      simulator.stop();
-      simulator = null;
+    stop: function () {
+      app.debug('Stopping voyage simulator plugin');
+
+      // Saves voyage state so the next start resumes where it left off.
+      if (plugin.simulator) {
+        plugin.simulator.stop();
+        plugin.simulator = null;
+      }
     }
   };
 

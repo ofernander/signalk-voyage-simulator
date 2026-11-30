@@ -1,25 +1,33 @@
 {
   "name": "signalk-voyage-simulator",
   "version": "0.1.0",
-  "description": "SignalK plugin to simulate boat voyages for testing other plugins",
+  "description": "SignalK plugin that simulates a sailing voyage, publishing position, wind, current and boat data for testing other plugins and apps",
   "main": "plugin/index.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
   "keywords": [
     "signalk-node-server-plugin",
-    "signalk-category-utility",
-    "signalk",
-    "simulator",
-    "voyage",
-    "testing"
+    "signalk-category-utility"
   ],
-  "author": "",
-  "license": "MIT",
+  "signalk-plugin-enabled-by-default": false,
+  "signalk": {
+    "displayName": "SignalK-Voyage-Simulator"
+  },
+  "files": [
+    "plugin/",
+    "test/",
+    "CHANGELOG.md"
+  ],
+  "author": {
+    "name": "Oliver Fernander"
+  },
+  "license": "GPL-3.0",
   "repository": {
     "type": "git",
-    "url": ""
-  },
-  "dependencies": {},
-  "engines": {
-    "node": ">=14.0.0"
-  },
-  "signalk-plugin-enabled-by-default": false
+    "url": "https://github.com/ofernander/signalk-voyage-simulator.git"
+  }
 }
