@@ -6,6 +6,12 @@ module.exports = {
   type: 'object',
   required: ['startPosition', 'endPosition'],
   properties: {
+    resetOnStart: {
+      type: 'boolean',
+      title: 'Reset Voyage on Next Start',
+      default: false,
+      description: 'When enabled, clears saved position and restarts voyage from beginning on next plugin start. Turn off after reset.'
+    },
     startPosition: {
       type: 'string',
       title: 'Start Position',

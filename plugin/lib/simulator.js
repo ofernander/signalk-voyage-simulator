@@ -3,6 +3,8 @@
  * Handles the core simulation loop and state management
  */
 
+const fs = require('fs');
+const path = require('path');
 const polars = require('./polars');
 const navigation = require('./navigation');
 const weather = require('./weather');
@@ -13,6 +15,8 @@ class VoyageSimulator {
     this.options = options;
     this.state = null;
     this.intervalHandle = null;
+    this.updateCount = 0;
+    this.statePath = path.join(app.getDataDirPath(), 'voyage-simulator-state.json');
   }
 
   /**
@@ -22,7 +26,34 @@ class VoyageSimulator {
     this.app.debug('Starting voyage simulator');
     this.app.debug('Options: ' + JSON.stringify(this.options));
 
-    // Parse position strings "lat, lon"
+    // Never leave a previous timer running
+    if (this.intervalHandle) {
+      clearInterval(this.intervalHandle);
+      this.intervalHandle = null;
+    }
+    this.state = null;
+
+    // If resetOnStart is set, clear saved state and start fresh
+    if (this.options.resetOnStart) {
+      this.clearState();
+      this.app.debug('Reset flag set — cleared saved state, starting fresh');
+    }
+
+    // Try to resume from saved state
+    const savedState = this.loadState();
+    if (savedState) {
+      this.app.debug('Resuming from saved state at ' + savedState.position.latitude.toFixed(4) + ', ' + savedState.position.longitude.toFixed(4));
+      this.state = savedState;
+      this.state.options = this.options; // always use current config options
+      // polars are not persisted (they hold the full polar table) — rebuild from config
+      this.state.polars = polars.initialize(this.options.boatCharacteristics);
+      const intervalMs = (this.options.updateInterval || 1) * 1000;
+      this.intervalHandle = setInterval(() => { this.update(); }, intervalMs);
+      this.app.setPluginStatus('Resuming simulated voyage');
+      return;
+    }
+
+    // No saved state — start fresh from config
     const parsePosition = (posStr) => {
       if (!posStr || typeof posStr !== 'string') {
         this.app.error('Invalid position string: ' + posStr);
@@ -49,11 +80,11 @@ class VoyageSimulator {
         latitude: endPos.latitude,
         longitude: endPos.longitude
       },
-      heading: 0, // magnetic heading in radians
-      cog: 0, // course over ground in radians
-      sog: 0, // speed over ground in m/s
-      stw: 0, // speed through water in m/s
-      drift: 0, // leeway in radians
+      heading: 0,
+      cog: 0,
+      sog: 0,
+      stw: 0,
+      drift: 0,
       weather: weather.initialize(this.options.weatherConditions),
       polars: polars.initialize(this.options.boatCharacteristics),
       options: this.options,
@@ -68,7 +99,7 @@ class VoyageSimulator {
       this.state.destination.latitude,
       this.state.destination.longitude
     );
-    
+
     this.state.heading = initialBearing;
     this.state.cog = initialBearing;
 
@@ -83,16 +114,22 @@ class VoyageSimulator {
   }
 
   /**
-   * Stop the simulation
+   * Stop the simulation — saves state for resume on next start
    */
   stop() {
     this.app.debug('Stopping voyage simulator');
-    
+
+    // Save state before stopping so we can resume after SK server restart
+    if (this.state) {
+      this.saveState();
+      this.app.debug('State saved for resume');
+    }
+
     if (this.intervalHandle) {
       clearInterval(this.intervalHandle);
       this.intervalHandle = null;
     }
-    
+
     this.state = null;
     this.app.setPluginStatus('Stopped');
   }
@@ -103,6 +140,13 @@ class VoyageSimulator {
   update() {
     if (!this.state || this.state.voyageComplete) {
       return;
+    }
+
+    // Save state every 60 ticks — frequent enough to not lose much progress,
+    // infrequent enough to not hammer disk I/O
+    this.updateCount++;
+    if (this.updateCount % 60 === 0) {
+      this.saveState();
     }
 
     // Time step in seconds (accounting for acceleration)
@@ -134,7 +178,7 @@ class VoyageSimulator {
     this.state.sog = this.calculateSOG(this.state.stw, this.state.weather, this.state.heading);
 
     // Calculate new position
-    const distance = this.state.sog * timeStep; // distance in meters
+    const distance = this.state.sog * timeStep;
     const newPosition = navigation.calculateNewPosition(
       this.state.position.latitude,
       this.state.position.longitude,
@@ -154,6 +198,7 @@ class VoyageSimulator {
 
     if (distanceToDestination < 100) {
       this.state.voyageComplete = true;
+      this.saveState();
       this.app.setPluginStatus('Voyage complete!');
       this.app.debug('Destination reached');
       if (this.intervalHandle) {
@@ -187,24 +232,76 @@ class VoyageSimulator {
   }
 
   /**
+   * Save current simulation state to disk
+   */
+  saveState() {
+    try {
+      const toSave = {
+        position: this.state.position,
+        destination: this.state.destination,
+        heading: this.state.heading,
+        cog: this.state.cog,
+        sog: this.state.sog,
+        stw: this.state.stw,
+        drift: this.state.drift,
+        weather: this.state.weather,
+        voyageComplete: this.state.voyageComplete,
+        savedAt: Date.now()
+      };
+      fs.writeFileSync(this.statePath, JSON.stringify(toSave, null, 2));
+    } catch (error) {
+      this.app.error('Failed to save simulator state: ' + error.message);
+    }
+  }
+
+  /**
+   * Load saved simulation state from disk
+   * Returns state object or null if no saved state exists
+   */
+  loadState() {
+    try {
+      if (!fs.existsSync(this.statePath)) return null;
+      const raw = fs.readFileSync(this.statePath, 'utf8');
+      const state = JSON.parse(raw);
+      this.app.debug('Loaded saved simulator state from ' + new Date(state.savedAt).toISOString());
+      return state;
+    } catch (error) {
+      this.app.error('Failed to load simulator state: ' + error.message);
+      return null;
+    }
+  }
+
+  /**
+   * Delete the saved state file — forces fresh start next time
+   */
+  clearState() {
+    try {
+      if (fs.existsSync(this.statePath)) {
+        fs.unlinkSync(this.statePath);
+        this.app.debug('Simulator state file cleared');
+      }
+    } catch (error) {
+      this.app.error('Failed to clear simulator state: ' + error.message);
+    }
+  }
+
+  /**
    * Calculate leeway based on wind conditions
    */
   calculateLeeway(tws, twa) {
-    // Simple leeway model: more leeway when close hauled
     const twaDeg = Math.abs(twa * 180 / Math.PI);
     let leewaydeg = 0;
-    
+
     if (twaDeg < 45) {
-      leewaydeg = 8; // Close hauled
+      leewaydeg = 8;
     } else if (twaDeg < 90) {
       leewaydeg = 5;
     } else if (twaDeg < 135) {
       leewaydeg = 3;
     } else {
-      leewaydeg = 2; // Running
+      leewaydeg = 2;
     }
 
-    // Leeway is on lee side (away from wind)
     const sign = twa >= 0 ? 1 : -1;
     return sign * leewaydeg * Math.PI / 180;
   }
@@ -215,11 +312,7 @@ class VoyageSimulator {
   calculateCurrentDrift(weather, heading) {
     const currentDirection = weather.currentDirection;
     const currentSpeed = weather.currentSpeed;
-    
-    // Angle difference between heading and current
     const angleDiff = currentDirection - heading;
-    
-    // Cross-track component of current
     return Math.sin(angleDiff) * currentSpeed * 0.1;
   }
 
@@ -230,7 +323,6 @@ class VoyageSimulator {
     const currentDirection = weather.currentDirection;
     const currentSpeed = weather.currentSpeed;
     const angleDiff = currentDirection - heading;
-    
     const currentComponent = currentSpeed * Math.cos(angleDiff);
     return Math.max(0, stw + currentComponent);
   }
@@ -241,24 +333,19 @@ class VoyageSimulator {
   calculateVMGHeading(bearingToDestination, windDirection, autoTack) {
     const angleToWind = Math.abs(bearingToDestination - windDirection);
     const normalizedAngle = angleToWind % (2 * Math.PI);
-    
-    // If we're in the no-go zone (< 45 degrees to wind), tack
     const noGoZone = 45 * Math.PI / 180;
-    
+
     if (normalizedAngle < noGoZone || normalizedAngle > (2 * Math.PI - noGoZone)) {
       if (autoTack) {
-        // Tack at optimal VMG angle (typically 45 degrees)
         const vmgAngle = 45 * Math.PI / 180;
         const port = windDirection - vmgAngle;
         const starboard = windDirection + vmgAngle;
-        
         const portDiff = Math.abs(port - bearingToDestination);
         const starboardDiff = Math.abs(starboard - bearingToDestination);
-        
         return portDiff < starboardDiff ? port : starboard;
       }
     }
-    
+
     return bearingToDestination;
   }
 

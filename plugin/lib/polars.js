@@ -31,16 +31,18 @@ const DEFAULT_POLARS = {
  * Initialize polars from config
  */
 function initialize(boatConfig) {
+  const cfg = boatConfig || {};
+
   let polars = {
     data: DEFAULT_POLARS,
-    length: boatConfig.length || 12,
-    displacement: boatConfig.displacement || 5000
+    length: cfg.length || 12,
+    displacement: cfg.displacement || 5000
   };
 
   // If polar file is specified, try to load it
-  if (boatConfig.polarFile) {
+  if (cfg.polarFile) {
     try {
-      polars.data = loadPolarFile(boatConfig.polarFile);
+      polars.data = loadPolarFile(cfg.polarFile);
     } catch (err) {
       console.error('Failed to load polar file, using defaults:', err.message);
     }
@@ -87,6 +89,8 @@ function loadPolarFile(filepath) {
  * @returns {number} Boat speed in m/s
  */
 function getBoatSpeed(polars, tws, twa) {
+  const data = (polars && polars.data) || DEFAULT_POLARS;
+
   // Convert tws from m/s to knots
   const twsKnots = tws * 1.94384;
   
@@ -94,7 +98,7 @@ function getBoatSpeed(polars, tws, twa) {
   const twaDeg = Math.abs(twa * 180 / Math.PI);
 
   // Bilinear interpolation
-  const speed = interpolateSpeed(polars.data, twsKnots, twaDeg);
+  const speed = interpolateSpeed(data, twsKnots, twaDeg);
   
   // Convert back to m/s
   return speed * 0.514444;

@@ -7,16 +7,23 @@
  * Initialize weather conditions
  */
 function initialize(config) {
+  const cfg = config || {};
+
+  const windSpeedMin = cfg.windSpeedMin ?? 3;
+  const windSpeedMax = cfg.windSpeedMax ?? 8;
+  const windDirection = cfg.windDirection ?? 270;
+  const windVariation = cfg.windVariation ?? 30;
+
   return {
-    windSpeed: (config.windSpeedMin + config.windSpeedMax) / 2,
-    windDirection: config.windDirection * Math.PI / 180, // Convert to radians
-    windSpeedMin: config.windSpeedMin,
-    windSpeedMax: config.windSpeedMax,
-    windDirectionBase: config.windDirection * Math.PI / 180,
-    windVariation: config.windVariation * Math.PI / 180,
-    currentSpeed: config.currentSpeed,
-    currentDirection: config.currentDirection * Math.PI / 180,
-    waveHeight: config.waveHeight,
+    windSpeed: (windSpeedMin + windSpeedMax) / 2,
+    windDirection: windDirection * Math.PI / 180, // Convert to radians
+    windSpeedMin,
+    windSpeedMax,
+    windDirectionBase: windDirection * Math.PI / 180,
+    windVariation: windVariation * Math.PI / 180,
+    currentSpeed: cfg.currentSpeed ?? 0.2,
+    currentDirection: (cfg.currentDirection ?? 180) * Math.PI / 180,
+    waveHeight: cfg.waveHeight ?? 1.0,
     lastUpdate: Date.now()
   };
 }
