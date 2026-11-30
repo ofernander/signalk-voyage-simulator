@@ -1,9 +1,9 @@
 /**
- * Polar diagram module for boat performance
- * Handles .pol file parsing and boat speed calculations
+ * Polar diagram: boat speed for a given true wind speed and angle, from a
+ * built-in 40ft cruiser table or a .pol file.
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 
 /**
  * Default polar data for a typical 40ft cruising sailboat
@@ -28,27 +28,13 @@ const DEFAULT_POLARS = {
 };
 
 /**
- * Initialize polars from config
+ * Build polars from the boatCharacteristics config. Throws if a configured
+ * polar file cannot be read or parsed; the caller decides whether to fall
+ * back to the built-in table.
  */
 function initialize(boatConfig) {
-  const cfg = boatConfig || {};
-
-  let polars = {
-    data: DEFAULT_POLARS,
-    length: cfg.length || 12,
-    displacement: cfg.displacement || 5000
-  };
-
-  // If polar file is specified, try to load it
-  if (cfg.polarFile) {
-    try {
-      polars.data = loadPolarFile(cfg.polarFile);
-    } catch (err) {
-      console.error('Failed to load polar file, using defaults:', err.message);
-    }
-  }
-
-  return polars;
+  const polarFile = boatConfig && boatConfig.polarFile;
+  return { data: polarFile ? loadPolarFile(polarFile) : DEFAULT_POLARS };
 }
 
 /**
@@ -66,7 +52,7 @@ function loadPolarFile(filepath) {
   };
 
   // First line typically contains TWA values
-  const twaLine = lines[0].trim().split(/\s+/).map(Number);
+  const twaLine = (lines[0] || '').trim().split(/\s+/).map(Number);
   polars.twa = twaLine.filter(v => !isNaN(v));
 
   // Subsequent lines contain TWS and boat speeds
@@ -76,6 +62,11 @@ function loadPolarFile(filepath) {
       polars.tws.push(values[0]); // First value is TWS
       polars.speeds.push(values.slice(1)); // Rest are boat speeds
     }
+  }
+
+  if (polars.twa.length === 0 || polars.tws.length === 0 ||
+      polars.speeds.some((row) => row.length !== polars.twa.length || row.some((v) => !Number.isFinite(v)))) {
+    throw new Error(`${filepath}: expected a header row of TWA values and one row per TWS with a speed for each TWA`);
   }
 
   return polars;

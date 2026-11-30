@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { initialize, getBoatSpeed } = require('../plugin/lib/polars');
 
 const KNOTS = 0.514444; // m/s per knot
@@ -35,4 +38,31 @@ test('head to wind gives no speed', () => {
 
 test('missing polars fall back to the built-in table', () => {
   assert.equal(getBoatSpeed(null, 10 * KNOTS, rad(90)), getBoatSpeed(polars, 10 * KNOTS, rad(90)));
+});
+
+// --- polar files -------------------------------------------------------------
+
+function writePolar(t, content) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voyage-sim-polar-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'boat.pol');
+  fs.writeFileSync(file, content);
+  return file;
+}
+
+test('a polar file loads into tws, twa and speed rows', (t) => {
+  const file = writePolar(t, 'twa/tws 0 90 180\n6 0 5 4\n12 0 7 6\n');
+  const { data } = initialize({ polarFile: file });
+  assert.deepEqual(data.twa, [0, 90, 180]);
+  assert.deepEqual(data.tws, [6, 12]);
+  assert.deepEqual(data.speeds, [[0, 5, 4], [0, 7, 6]]);
+});
+
+test('a polar file with a short row is rejected', (t) => {
+  const file = writePolar(t, '0 90 180\n6 0 5\n');
+  assert.throws(() => initialize({ polarFile: file }), /expected a header row/);
+});
+
+test('a missing polar file throws for the caller to handle', () => {
+  assert.throws(() => initialize({ polarFile: '/does/not/exist.pol' }));
 });

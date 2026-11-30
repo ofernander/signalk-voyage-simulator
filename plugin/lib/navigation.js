@@ -1,6 +1,6 @@
 /**
- * Navigation module for route and position calculations
- * Handles great circle, rhumb line, and position updates
+ * Great-circle navigation helpers. Pure functions; positions in degrees,
+ * bearings in radians (0 to 2π, true), distances in meters.
  */
 
 const EARTH_RADIUS_METERS = 6371000;
@@ -84,68 +84,8 @@ function calculateNewPosition(lat, lon, bearing, distance) {
   };
 }
 
-/**
- * Calculate rhumb line bearing
- * @param {number} lat1 - Start latitude in degrees
- * @param {number} lon1 - Start longitude in degrees
- * @param {number} lat2 - End latitude in degrees
- * @param {number} lon2 - End longitude in degrees
- * @returns {number} Bearing in radians
- */
-function calculateRhumbBearing(lat1, lon1, lat2, lon2) {
-  const φ1 = lat1 * Math.PI / 180;
-  const φ2 = lat2 * Math.PI / 180;
-  let Δλ = (lon2 - lon1) * Math.PI / 180;
-
-  // If longitude over 180° take shorter rhumb line across the anti-meridian
-  if (Math.abs(Δλ) > Math.PI) {
-    Δλ = Δλ > 0 ? -(2 * Math.PI - Δλ) : (2 * Math.PI + Δλ);
-  }
-
-  const Δψ = Math.log(Math.tan(φ2 / 2 + Math.PI / 4) / Math.tan(φ1 / 2 + Math.PI / 4));
-
-  let bearing = Math.atan2(Δλ, Δψ);
-  
-  // Normalize to 0-2π
-  if (bearing < 0) {
-    bearing += 2 * Math.PI;
-  }
-  
-  return bearing;
-}
-
-/**
- * Calculate rhumb line distance
- * @param {number} lat1 - Start latitude in degrees
- * @param {number} lon1 - Start longitude in degrees
- * @param {number} lat2 - End latitude in degrees
- * @param {number} lon2 - End longitude in degrees
- * @returns {number} Distance in meters
- */
-function calculateRhumbDistance(lat1, lon1, lat2, lon2) {
-  const φ1 = lat1 * Math.PI / 180;
-  const φ2 = lat2 * Math.PI / 180;
-  const Δφ = φ2 - φ1;
-  let Δλ = Math.abs(lon2 - lon1) * Math.PI / 180;
-
-  // If longitude over 180° take shorter rhumb line across the anti-meridian
-  if (Math.abs(Δλ) > Math.PI) {
-    Δλ = Δλ > 0 ? -(2 * Math.PI - Δλ) : (2 * Math.PI + Δλ);
-  }
-
-  const Δψ = Math.log(Math.tan(φ2 / 2 + Math.PI / 4) / Math.tan(φ1 / 2 + Math.PI / 4));
-  
-  const q = Math.abs(Δψ) > 10e-12 ? Δφ / Δψ : Math.cos(φ1);
-
-  const distance = Math.sqrt(Δφ * Δφ + q * q * Δλ * Δλ) * EARTH_RADIUS_METERS;
-
-  return distance;
-}
-
 module.exports = {
   calculateBearing,
   calculateDistance,
-  calculateNewPosition,
-  calculateRhumbBearing,
-  calculateRhumbDistance
+  calculateNewPosition
 };

@@ -1,7 +1,10 @@
 /**
- * Configuration schema for voyage simulator plugin
+ * Plugin configuration schema (SignalK admin Plugin Config page).
+ *
+ * Every default here is repeated in the module that reads the option
+ * (simulator.js, weather.js), so a config saved before an option existed
+ * still runs.
  */
-
 module.exports = {
   type: 'object',
   required: ['startPosition', 'endPosition'],
@@ -16,13 +19,13 @@ module.exports = {
       type: 'string',
       title: 'Start Position',
       default: '37.8, -122.4',
-      description: 'Starting position as "latitude, longitude"'
+      description: 'Starting position as "latitude, longitude". Changing it starts a new voyage.'
     },
     endPosition: {
       type: 'string',
       title: 'End Position',
       default: '38.0, -122.0',
-      description: 'Destination position as "latitude, longitude"'
+      description: 'Destination position as "latitude, longitude". Changing it starts a new voyage.'
     },
     updateInterval: {
       type: 'number',
@@ -40,18 +43,6 @@ module.exports = {
       type: 'object',
       title: 'Boat Characteristics',
       properties: {
-        length: {
-          type: 'number',
-          title: 'Length Overall (meters)',
-          default: 12,
-          description: 'Boat length in meters'
-        },
-        displacement: {
-          type: 'number',
-          title: 'Displacement (kg)',
-          default: 5000,
-          description: 'Boat displacement in kilograms'
-        },
         polarFile: {
           type: 'string',
           title: 'Polar File Path',
@@ -111,13 +102,6 @@ module.exports = {
       type: 'object',
       title: 'Route Options',
       properties: {
-        routeType: {
-          type: 'string',
-          title: 'Route Type',
-          enum: ['rhumb', 'greatcircle'],
-          default: 'rhumb',
-          description: 'Type of route to follow'
-        },
         autoTack: {
           type: 'boolean',
           title: 'Auto Tack/Gybe',

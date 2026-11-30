@@ -42,6 +42,14 @@ test('plugin constructor returns a valid SignalK plugin object', () => {
   assert.equal(typeof plugin.schema.properties, 'object');
 });
 
+test('an invalid position is reported as a plugin error', () => {
+  const app = fakeApp(os.tmpdir());
+  const plugin = createPlugin(app);
+  plugin.start({ startPosition: 'nowhere', endPosition: '38.0, -122.0' });
+  assert.match(app.calls.error[0], /Start position/);
+  plugin.stop();
+});
+
 test('start publishes deltas and stop saves state for resume', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voyage-sim-test-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));

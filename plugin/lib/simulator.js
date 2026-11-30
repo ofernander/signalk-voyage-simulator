@@ -1,116 +1,121 @@
 /**
- * Main simulation engine
- * Handles the core simulation loop and state management
+ * VoyageSimulator — runs the simulation loop and publishes it to SignalK.
+ *
+ * Each tick advances simulated time by updateInterval × timeAcceleration
+ * seconds: weather drifts, boat speed comes from the polars, the boat moves
+ * along its course over ground, and heading is re-aimed at the destination.
+ *
+ * Progress is saved to STATE_FILE in the plugin data directory every
+ * SAVE_EVERY_TICKS ticks and on stop, so a SignalK restart resumes the voyage
+ * instead of starting over. Only the voyage itself is saved; weather, polars
+ * and timing always come from the current config. Saved state is ignored when
+ * the configured start or end position no longer matches it.
  */
-
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const polars = require('./polars');
 const navigation = require('./navigation');
 const weather = require('./weather');
 
+const STATE_FILE = 'voyage-simulator-state.json';
+const SAVE_EVERY_TICKS = 60;
+const ARRIVAL_RADIUS_METERS = 100;
+const SOURCE_LABEL = 'voyage-simulator';
+
+/** Fill in defaults for options the simulator reads directly (see schema.js). */
+function resolveOptions(options) {
+  const route = options.routeOptions || {};
+  return {
+    ...options,
+    updateInterval: options.updateInterval > 0 ? options.updateInterval : 1,
+    timeAcceleration: options.timeAcceleration > 0 ? options.timeAcceleration : 1,
+    routeOptions: {
+      autoTack: route.autoTack ?? true,
+      targetVMG: route.targetVMG ?? true
+    }
+  };
+}
+
+/** Parse "lat, lon" into { latitude, longitude }. Throws on anything else. */
+function parsePosition(text, label) {
+  const parts = typeof text === 'string' ? text.split(',').map((s) => Number.parseFloat(s)) : [];
+  const [latitude, longitude] = parts;
+  if (parts.length !== 2 || !(Math.abs(latitude) <= 90) || !(Math.abs(longitude) <= 180)) {
+    throw new Error(`${label} must be "latitude, longitude", got "${text}"`);
+  }
+  return { latitude, longitude };
+}
+
+function isPosition(p) {
+  return Boolean(p) && Number.isFinite(p.latitude) && Number.isFinite(p.longitude);
+}
+
+function samePosition(a, b) {
+  return isPosition(a) && isPosition(b) && a.latitude === b.latitude && a.longitude === b.longitude;
+}
+
 class VoyageSimulator {
   constructor(app, options) {
     this.app = app;
-    this.options = options;
+    this.options = resolveOptions(options || {});
     this.state = null;
     this.intervalHandle = null;
-    this.updateCount = 0;
-    this.statePath = path.join(app.getDataDirPath(), 'voyage-simulator-state.json');
+    this.tickCount = 0;
+    this.statePath = path.join(app.getDataDirPath(), STATE_FILE);
   }
 
   /**
-   * Initialize and start the simulation
+   * Resume the saved voyage if it matches the configured route, otherwise
+   * start a new one. Throws on an invalid start or end position.
    */
   start() {
-    this.app.debug('Starting voyage simulator');
-    this.app.debug('Options: ' + JSON.stringify(this.options));
+    this.app.debug(`Starting voyage simulator with options ${JSON.stringify(this.options)}`);
+    this.stopLoop();
 
-    // Never leave a previous timer running
-    if (this.intervalHandle) {
-      clearInterval(this.intervalHandle);
-      this.intervalHandle = null;
-    }
-    this.state = null;
+    const start = parsePosition(this.options.startPosition, 'Start position');
+    const destination = parsePosition(this.options.endPosition, 'End position');
 
-    // If resetOnStart is set, clear saved state and start fresh
     if (this.options.resetOnStart) {
       this.clearState();
-      this.app.debug('Reset flag set — cleared saved state, starting fresh');
     }
 
-    // Try to resume from saved state
-    const savedState = this.loadState();
-    if (savedState) {
-      this.app.debug('Resuming from saved state at ' + savedState.position.latitude.toFixed(4) + ', ' + savedState.position.longitude.toFixed(4));
-      this.state = savedState;
-      this.state.options = this.options; // always use current config options
-      // polars are not persisted (they hold the full polar table) — rebuild from config
-      this.state.polars = polars.initialize(this.options.boatCharacteristics);
-      const intervalMs = (this.options.updateInterval || 1) * 1000;
-      this.intervalHandle = setInterval(() => { this.update(); }, intervalMs);
-      this.app.setPluginStatus('Resuming simulated voyage');
-      return;
-    }
+    const saved = this.loadState();
+    const resume = saved &&
+      samePosition(saved.start, start) &&
+      samePosition(saved.destination, destination) &&
+      isPosition(saved.position) &&
+      Number.isFinite(saved.heading);
 
-    // No saved state — start fresh from config
-    const parsePosition = (posStr) => {
-      if (!posStr || typeof posStr !== 'string') {
-        this.app.error('Invalid position string: ' + posStr);
-        return { latitude: 0, longitude: 0 };
-      }
-      const parts = posStr.split(',').map(s => parseFloat(s.trim()));
-      if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) {
-        this.app.error('Invalid position format: ' + posStr);
-        return { latitude: 0, longitude: 0 };
-      }
-      return { latitude: parts[0], longitude: parts[1] };
-    };
-
-    const startPos = parsePosition(this.options.startPosition);
-    const endPos = parsePosition(this.options.endPosition);
-
-    // Initialize simulation state
     this.state = {
-      position: {
-        latitude: startPos.latitude,
-        longitude: startPos.longitude
-      },
-      destination: {
-        latitude: endPos.latitude,
-        longitude: endPos.longitude
-      },
-      heading: 0,
+      start,
+      destination,
+      position: resume ? saved.position : { ...start },
+      heading: resume ? saved.heading : navigation.calculateBearing(
+        start.latitude, start.longitude, destination.latitude, destination.longitude
+      ),
       cog: 0,
       sog: 0,
       stw: 0,
       drift: 0,
+      voyageComplete: resume ? Boolean(saved.voyageComplete) : false,
       weather: weather.initialize(this.options.weatherConditions),
-      polars: polars.initialize(this.options.boatCharacteristics),
-      options: this.options,
-      startTime: Date.now(),
-      voyageComplete: false
+      polars: this.loadPolars()
     };
+    this.state.cog = this.state.heading;
 
-    // Calculate initial bearing to destination
-    const initialBearing = navigation.calculateBearing(
-      this.state.position.latitude,
-      this.state.position.longitude,
-      this.state.destination.latitude,
-      this.state.destination.longitude
-    );
+    if (saved && !resume) {
+      this.app.debug('Saved voyage does not match the configured route, starting a new voyage');
+    }
 
-    this.state.heading = initialBearing;
-    this.state.cog = initialBearing;
+    if (this.state.voyageComplete) {
+      this.app.setPluginStatus('Voyage complete');
+      return;
+    }
 
-    // Start simulation loop
     const intervalMs = this.options.updateInterval * 1000;
-    this.app.debug('Starting simulation loop with interval: ' + intervalMs + 'ms');
-    this.intervalHandle = setInterval(() => {
-      this.update();
-    }, intervalMs);
-
-    this.app.setPluginStatus('Simulating voyage');
+    this.intervalHandle = setInterval(() => this.update(), intervalMs);
+    this.app.debug(`Simulation loop running every ${intervalMs} ms`);
+    this.app.setPluginStatus(resume ? 'Resumed simulated voyage' : 'Simulating voyage');
   }
 
   /**
@@ -118,77 +123,69 @@ class VoyageSimulator {
    */
   stop() {
     this.app.debug('Stopping voyage simulator');
-
-    // Save state before stopping so we can resume after SK server restart
     if (this.state) {
       this.saveState();
-      this.app.debug('State saved for resume');
     }
-
-    if (this.intervalHandle) {
-      clearInterval(this.intervalHandle);
-      this.intervalHandle = null;
-    }
-
+    this.stopLoop();
     this.state = null;
     this.app.setPluginStatus('Stopped');
   }
 
+  stopLoop() {
+    if (this.intervalHandle) {
+      clearInterval(this.intervalHandle);
+      this.intervalHandle = null;
+    }
+  }
+
+  /** Built-in polars if no file is configured or the file fails to load. */
+  loadPolars() {
+    try {
+      return polars.initialize(this.options.boatCharacteristics);
+    } catch (error) {
+      this.app.error(`Failed to load polar file, using built-in polars: ${error.message}`);
+      return polars.initialize();
+    }
+  }
+
   /**
-   * Main simulation update loop
+   * Advance the simulation one tick and publish the result
    */
   update() {
     if (!this.state || this.state.voyageComplete) {
       return;
     }
 
-    // Save state every 60 ticks — frequent enough to not lose much progress,
-    // infrequent enough to not hammer disk I/O
-    this.updateCount++;
-    if (this.updateCount % 60 === 0) {
+    this.tickCount++;
+    if (this.tickCount % SAVE_EVERY_TICKS === 0) {
       this.saveState();
     }
 
-    // Time step in seconds (accounting for acceleration)
+    // Simulated seconds this tick
     const timeStep = this.options.updateInterval * this.options.timeAcceleration;
 
-    // Update weather conditions (slight variations)
     weather.update(this.state.weather, timeStep);
 
-    // Calculate true wind angle relative to boat heading
     const twa = weather.getTrueWindAngle(this.state.weather, this.state.heading);
     const tws = this.state.weather.windSpeed;
 
-    // Get boat speed from polars
     this.state.stw = polars.getBoatSpeed(this.state.polars, tws, twa);
 
-    // Calculate apparent wind
-    const awa = weather.getApparentWindAngle(tws, twa, this.state.stw);
-    const aws = weather.getApparentWindSpeed(tws, twa, this.state.stw);
-
-    // Apply leeway based on heel and wind
-    const leeway = this.calculateLeeway(tws, twa);
+    const leeway = this.calculateLeeway(twa);
     this.state.drift = leeway;
 
-    // Calculate course over ground (heading + leeway + current drift)
+    // Course over ground: heading + leeway + current drift
     const currentDrift = this.calculateCurrentDrift(this.state.weather, this.state.heading);
     this.state.cog = this.state.heading + leeway + currentDrift;
-
-    // Calculate speed over ground
     this.state.sog = this.calculateSOG(this.state.stw, this.state.weather, this.state.heading);
 
-    // Calculate new position
-    const distance = this.state.sog * timeStep;
-    const newPosition = navigation.calculateNewPosition(
+    this.state.position = navigation.calculateNewPosition(
       this.state.position.latitude,
       this.state.position.longitude,
       this.state.cog,
-      distance
+      this.state.sog * timeStep
     );
 
-    this.state.position = newPosition;
-
-    // Check if we've reached destination (within 100m)
     const distanceToDestination = navigation.calculateDistance(
       this.state.position.latitude,
       this.state.position.longitude,
@@ -196,19 +193,15 @@ class VoyageSimulator {
       this.state.destination.longitude
     );
 
-    if (distanceToDestination < 100) {
+    if (distanceToDestination < ARRIVAL_RADIUS_METERS) {
       this.state.voyageComplete = true;
       this.saveState();
-      this.app.setPluginStatus('Voyage complete!');
+      this.stopLoop();
+      this.app.setPluginStatus('Voyage complete');
       this.app.debug('Destination reached');
-      if (this.intervalHandle) {
-        clearInterval(this.intervalHandle);
-        this.intervalHandle = null;
-      }
       return;
     }
 
-    // Calculate bearing to destination
     const bearingToDestination = navigation.calculateBearing(
       this.state.position.latitude,
       this.state.position.longitude,
@@ -216,7 +209,7 @@ class VoyageSimulator {
       this.state.destination.longitude
     );
 
-    // Update heading (simple autopilot - maintain course to destination)
+    // Simple autopilot: steer for the destination, tacking if it is upwind
     if (this.options.routeOptions.targetVMG) {
       this.state.heading = this.calculateVMGHeading(
         bearingToDestination,
@@ -227,68 +220,58 @@ class VoyageSimulator {
       this.state.heading = bearingToDestination;
     }
 
-    // Send deltas to SignalK
     this.sendDeltas();
   }
 
   /**
-   * Save current simulation state to disk
+   * Save the voyage to disk. Write-then-rename so a crash mid-write cannot
+   * leave a truncated file.
    */
   saveState() {
     try {
       const toSave = {
-        position: this.state.position,
+        start: this.state.start,
         destination: this.state.destination,
+        position: this.state.position,
         heading: this.state.heading,
-        cog: this.state.cog,
-        sog: this.state.sog,
-        stw: this.state.stw,
-        drift: this.state.drift,
-        weather: this.state.weather,
         voyageComplete: this.state.voyageComplete,
         savedAt: Date.now()
       };
-      fs.writeFileSync(this.statePath, JSON.stringify(toSave, null, 2));
+      const tmp = `${this.statePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(toSave, null, 2));
+      fs.renameSync(tmp, this.statePath);
     } catch (error) {
-      this.app.error('Failed to save simulator state: ' + error.message);
+      this.app.error(`Failed to save simulator state: ${error.message}`);
     }
   }
 
-  /**
-   * Load saved simulation state from disk
-   * Returns state object or null if no saved state exists
-   */
+  /** Saved voyage, or null if there is none or it cannot be read. */
   loadState() {
     try {
       if (!fs.existsSync(this.statePath)) return null;
-      const raw = fs.readFileSync(this.statePath, 'utf8');
-      const state = JSON.parse(raw);
-      this.app.debug('Loaded saved simulator state from ' + new Date(state.savedAt).toISOString());
+      const state = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+      this.app.debug(`Loaded saved voyage from ${new Date(state.savedAt).toISOString()}`);
       return state;
     } catch (error) {
-      this.app.error('Failed to load simulator state: ' + error.message);
+      this.app.error(`Failed to load simulator state: ${error.message}`);
       return null;
     }
   }
 
-  /**
-   * Delete the saved state file — forces fresh start next time
-   */
+  /** Delete the saved voyage so the next start begins fresh. */
   clearState() {
     try {
-      if (fs.existsSync(this.statePath)) {
-        fs.unlinkSync(this.statePath);
-        this.app.debug('Simulator state file cleared');
-      }
+      fs.rmSync(this.statePath, { force: true });
+      this.app.debug('Saved voyage cleared');
     } catch (error) {
-      this.app.error('Failed to clear simulator state: ' + error.message);
+      this.app.error(`Failed to clear simulator state: ${error.message}`);
     }
   }
 
   /**
    * Calculate leeway based on wind conditions
    */
-  calculateLeeway(tws, twa) {
+  calculateLeeway(twa) {
     const twaDeg = Math.abs(twa * 180 / Math.PI);
     let leewaydeg = 0;
 
@@ -350,100 +333,39 @@ class VoyageSimulator {
   }
 
   /**
-   * Send SignalK deltas
+   * Publish the current state to SignalK
    */
   sendDeltas() {
-    const deltas = {
-      updates: [
-        {
-          source: {
-            label: 'voyage-simulator',
-            type: 'simulator'
-          },
-          timestamp: new Date().toISOString(),
-          values: [
-            {
-              path: 'navigation.position',
-              value: {
-                latitude: this.state.position.latitude,
-                longitude: this.state.position.longitude
-              }
-            },
-            {
-              path: 'navigation.courseOverGroundTrue',
-              value: this.state.cog
-            },
-            {
-              path: 'navigation.speedOverGround',
-              value: this.state.sog
-            },
-            {
-              path: 'navigation.speedThroughWater',
-              value: this.state.stw
-            },
-            {
-              path: 'navigation.headingMagnetic',
-              value: this.state.heading
-            },
-            {
-              path: 'navigation.leewayAngle',
-              value: this.state.drift
-            },
-            {
-              path: 'environment.wind.speedTrue',
-              value: this.state.weather.windSpeed
-            },
-            {
-              path: 'environment.wind.directionTrue',
-              value: this.state.weather.windDirection
-            },
-            {
-              path: 'environment.wind.angleTrueWater',
-              value: weather.getTrueWindAngle(this.state.weather, this.state.heading)
-            },
-            {
-              path: 'environment.wind.speedApparent',
-              value: weather.getApparentWindSpeed(
-                this.state.weather.windSpeed,
-                weather.getTrueWindAngle(this.state.weather, this.state.heading),
-                this.state.stw
-              )
-            },
-            {
-              path: 'environment.wind.angleApparent',
-              value: weather.getApparentWindAngle(
-                this.state.weather.windSpeed,
-                weather.getTrueWindAngle(this.state.weather, this.state.heading),
-                this.state.stw
-              )
-            },
-            {
-              path: 'environment.current.drift',
-              value: this.state.weather.currentSpeed
-            },
-            {
-              path: 'environment.current.setTrue',
-              value: this.state.weather.currentDirection
-            },
-            {
-              path: 'environment.water.waves.significantHeight',
-              value: this.state.weather.waveHeight
-            },
-            {
-              path: 'navigation.destination.latitude',
-              value: this.state.destination.latitude
-            },
-            {
-              path: 'navigation.destination.longitude',
-              value: this.state.destination.longitude
-            }
-          ]
-        }
-      ]
-    };
+    const { position, destination, weather: wx, heading, stw } = this.state;
+    const twa = weather.getTrueWindAngle(wx, heading);
 
-    this.app.handleMessage('voyage-simulator', deltas);
-    this.app.debug('Sent deltas: position=' + this.state.position.latitude + ',' + this.state.position.longitude + ' sog=' + this.state.sog);
+    const values = [
+      { path: 'navigation.position', value: { latitude: position.latitude, longitude: position.longitude } },
+      { path: 'navigation.courseOverGroundTrue', value: this.state.cog },
+      { path: 'navigation.speedOverGround', value: this.state.sog },
+      { path: 'navigation.speedThroughWater', value: stw },
+      { path: 'navigation.headingMagnetic', value: heading },
+      { path: 'navigation.leewayAngle', value: this.state.drift },
+      { path: 'environment.wind.speedTrue', value: wx.windSpeed },
+      { path: 'environment.wind.directionTrue', value: wx.windDirection },
+      { path: 'environment.wind.angleTrueWater', value: twa },
+      { path: 'environment.wind.speedApparent', value: weather.getApparentWindSpeed(wx.windSpeed, twa, stw) },
+      { path: 'environment.wind.angleApparent', value: weather.getApparentWindAngle(wx.windSpeed, twa, stw) },
+      { path: 'environment.current.drift', value: wx.currentSpeed },
+      { path: 'environment.current.setTrue', value: wx.currentDirection },
+      { path: 'environment.water.waves.significantHeight', value: wx.waveHeight },
+      { path: 'navigation.destination.latitude', value: destination.latitude },
+      { path: 'navigation.destination.longitude', value: destination.longitude }
+    ];
+
+    this.app.handleMessage(SOURCE_LABEL, {
+      updates: [{
+        source: { label: SOURCE_LABEL, type: 'simulator' },
+        timestamp: new Date().toISOString(),
+        values
+      }]
+    });
+    this.app.debug(`Sent deltas: position=${position.latitude},${position.longitude} sog=${this.state.sog}`);
   }
 }
 
