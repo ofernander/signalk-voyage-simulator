@@ -35,6 +35,7 @@ module.exports = function (app) {
         plugin.settings.load(config);
 
         plugin.simulator = new VoyageSimulator(app, {
+          providerId: plugin.id,
           settings: plugin.settings,
           polarFile: config.polarFile || (config.boatCharacteristics && config.boatCharacteristics.polarFile)
         });

@@ -37,7 +37,6 @@ const { parsePosition } = require('./settings');
 const STATE_FILE = 'voyage-simulator-state.json';
 const SAVE_EVERY_TICKS = 60;
 const ARRIVAL_RADIUS_METERS = 100;
-const SOURCE_LABEL = 'voyage-simulator';
 const NO_GO_ANGLE = 45 * Math.PI / 180; // closest the boat sails to the wind
 const TACK_MARGIN_ANGLE = 10 * Math.PI / 180; // how far past the wind the destination goes before tacking
 
@@ -56,10 +55,12 @@ function isPosition(p) {
 class VoyageSimulator {
   /**
    * @param {object} app
-   * @param {{ settings: import('./settings'), polarFile?: string }} deps
+   * @param {{ providerId: string, settings: import('./settings'), polarFile?: string }} deps
+   *   providerId is the plugin id; SignalK shows it as the source of the deltas.
    */
-  constructor(app, { settings, polarFile } = {}) {
+  constructor(app, { providerId, settings, polarFile } = {}) {
     this.app = app;
+    this.providerId = providerId;
     this.settings = settings;
     this.polarFile = polarFile;
     this.phase = 'idle';
@@ -473,9 +474,11 @@ class VoyageSimulator {
       { path: 'environment.water.waves.significantHeight', value: wx.waveHeight }
     ];
 
-    this.app.handleMessage(SOURCE_LABEL, {
+    // No source object: SignalK then sets $source to the provider id as is. A
+    // source object without a talker becomes "<label>.XX" (getSourceId in
+    // signalk-server packages/server-api/src/sourceutil.ts).
+    this.app.handleMessage(this.providerId, {
       updates: [{
-        source: { label: SOURCE_LABEL, type: 'simulator' },
         timestamp: new Date().toISOString(),
         values
       }]

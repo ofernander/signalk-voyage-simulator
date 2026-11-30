@@ -21,13 +21,13 @@ const deg = (r) => r * 180 / Math.PI;
 const near = (a, b, tol = 1e-9) => Math.abs(a - b) < tol;
 
 function fakeApp(dataDir) {
-  const calls = { status: [], error: [], deltas: [] };
+  const calls = { status: [], error: [], deltas: [], providers: [] };
   return {
     calls,
     debug: () => {},
     error: (msg) => calls.error.push(msg),
     setPluginStatus: (msg) => calls.status.push(msg),
-    handleMessage: (id, delta) => calls.deltas.push(delta),
+    handleMessage: (id, delta) => { calls.providers.push(id); calls.deltas.push(delta); },
     getDataDirPath: () => dataDir
   };
 }
@@ -48,7 +48,7 @@ function makeSim(dir, overrides = {}, { polarFile } = {}) {
   settings.load();
   const r = settings.update(overrides);
   assert.ok(r.ok, JSON.stringify(r.errors));
-  const sim = new VoyageSimulator(app, { settings, polarFile });
+  const sim = new VoyageSimulator(app, { providerId: 'signalk-voyage-simulator', settings, polarFile });
   const origStart = sim.startLoop.bind(sim);
   sim.startLoop = () => { origStart(); sim.stopLoop(); };
   return { app, settings, sim };
@@ -379,6 +379,16 @@ test('deltas use spec paths for true heading and current', (t) => {
   assert.equal(values['navigation.headingMagnetic'], undefined);
   assert.deepEqual(Object.keys(values['environment.current']).sort(), ['drift', 'setTrue']);
   assert.ok(!Object.keys(values).some((p) => p.startsWith('navigation.destination')));
+});
+
+test('deltas carry no source object, so SignalK names the source by the plugin id without .XX', (t) => {
+  const { app, sim } = makeSim(tempDir(t));
+  sim.start();
+  sim.newVoyage();
+  sim.update();
+  sim.stop();
+  assert.deepEqual(app.calls.providers, ['signalk-voyage-simulator']);
+  assert.equal(app.calls.deltas[0].updates[0].source, undefined);
 });
 
 // --- Course API destination ------------------------------------------------------

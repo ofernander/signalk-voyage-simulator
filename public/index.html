@@ -32,6 +32,27 @@
                 <div class="main-content">
                     <div class="card">
                         <div class="card-header">
+                            <h2>Route</h2>
+                            <div class="card-subtitle">Paste positions as "latitude, longitude" in decimal degrees. Start new voyage sails this route.</div>
+                        </div>
+                        <div class="card-body">
+                            <form id="routeForm" novalidate>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="startPosition">Start position</label>
+                                        <input id="startPosition" name="startPosition" type="text" class="form-control" placeholder="37.8, -122.4" autocomplete="off">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="endPosition">Destination</label>
+                                        <input id="endPosition" name="endPosition" type="text" class="form-control" placeholder="38.0, -122.0" autocomplete="off">
+                                    </div>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
                             <h2>Controls</h2>
                             <div id="routeSummary" class="card-subtitle">No voyage yet</div>
                         </div>
@@ -87,24 +108,12 @@
                 <div class="card">
                     <div class="card-header">
                         <h2>Settings</h2>
-                        <div class="card-subtitle">Timing, weather and autopilot changes apply immediately. Route changes apply to the next voyage.</div>
+                        <div class="card-subtitle">Timing, weather and autopilot changes apply immediately.</div>
                     </div>
                     <div class="card-body">
                         <form id="settingsForm" novalidate>
                             <div class="form-section">
-                                <h3>Route</h3>
-                                <div class="form-row">
-                                    <div class="form-group">
-                                        <label for="startPosition">Start position</label>
-                                        <input id="startPosition" name="startPosition" type="text" class="form-control" placeholder="37.8, -122.4" autocomplete="off">
-                                        <div class="form-help">Paste as "latitude, longitude" in decimal degrees.</div>
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="endPosition">Destination</label>
-                                        <input id="endPosition" name="endPosition" type="text" class="form-control" placeholder="38.0, -122.0" autocomplete="off">
-                                        <div class="form-help">Paste as "latitude, longitude" in decimal degrees.</div>
-                                    </div>
-                                </div>
+                                <h3>SignalK course</h3>
                                 <div class="form-group">
                                     <label class="form-check"><input name="setCourse" type="checkbox"> Set the destination in SignalK's course</label>
                                     <div class="form-help">Navigation apps then show bearing, distance and ETA to it. Applies when a voyage starts.</div>

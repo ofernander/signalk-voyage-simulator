@@ -15,14 +15,14 @@ const createPlugin = require('../plugin/index.js');
 
 /** Minimal fake of the SignalK app object; records status, error and delta calls. */
 function fakeApp(dataDir) {
-  const calls = { status: [], error: [], pluginError: [], deltas: [] };
+  const calls = { status: [], error: [], pluginError: [], deltas: [], providers: [] };
   return {
     calls,
     debug: () => {},
     error: (msg) => calls.error.push(msg),
     setPluginError: (msg) => calls.pluginError.push(msg),
     setPluginStatus: (msg) => calls.status.push(msg),
-    handleMessage: (id, delta) => calls.deltas.push(delta),
+    handleMessage: (id, delta) => { calls.providers.push(id); calls.deltas.push(delta); },
     getDataDirPath: () => dataDir
   };
 }
@@ -91,6 +91,7 @@ test('an autoStart voyage publishes deltas and is saved on stop', async (t) => {
   assert.ok(app.calls.deltas.length > 0, 'no deltas published');
   const paths = app.calls.deltas[0].updates[0].values.map((v) => v.path);
   assert.ok(paths.includes('navigation.position'));
+  assert.equal(app.calls.providers[0], plugin.id, 'deltas are published under the plugin id');
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'voyage-simulator-state.json'), 'utf8'));
   assert.equal(saved.phase, 'sailing');
   assert.equal(app.calls.status.at(-1), 'Stopped');

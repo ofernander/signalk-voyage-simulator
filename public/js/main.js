@@ -2,9 +2,10 @@
  * SignalK Voyage Simulator - Main Application
  *
  * Polls GET /api/state every POLL_MS and renders the voyage, conditions and
- * settings. Buttons call the voyage routes; the settings form sends only the
- * fields that changed. While the form has unsaved edits, polling does not
- * overwrite it.
+ * settings. Buttons call the voyage routes. Two forms edit settings: the route
+ * form on the Voyage tab (saved when Start new voyage is pressed) and the
+ * Settings tab. Both send only the fields that changed, and while a form has
+ * unsaved edits, polling does not overwrite it.
  */
 const POLL_MS = 1000;
 
@@ -12,9 +13,10 @@ class VoyageApp {
     constructor() {
         this.state = null;
         this.settings = null;     // last settings from the server
-        this.formDirty = false;   // user is editing settings; don't overwrite
         this.busy = false;        // a button request is in flight
-        this.form = document.getElementById('settingsForm');
+        this.settingsForm = document.getElementById('settingsForm');
+        this.routeForm = document.getElementById('routeForm');
+        this.dirty = new Set();   // forms with unsaved edits; polling leaves them alone
         this.init();
     }
 
@@ -22,6 +24,7 @@ class VoyageApp {
         this.setupTabs();
         this.setupControls();
         this.setupSettingsForm();
+        this.setupRouteForm();
         this.refresh();
         setInterval(() => this.refresh(), POLL_MS);
     }
@@ -63,7 +66,9 @@ class VoyageApp {
         this.renderConditions(voyage ? this.state : null);
 
         this.settings = this.state.settings;
-        if (!this.formDirty) this.fillForm(this.settings);
+        for (const form of [this.routeForm, this.settingsForm]) {
+            if (!this.dirty.has(form)) this.fillForm(form, this.settings);
+        }
     }
 
     renderControls() {
@@ -78,7 +83,7 @@ class VoyageApp {
         UI.toggle('boatEmpty', !voyage);
         UI.toggle('boatGrid', Boolean(voyage));
         if (!voyage) {
-            UI.setText('routeSummary', 'No voyage yet. Set the route in Settings, then start a voyage.');
+            UI.setText('routeSummary', 'No voyage yet. Enter the route above, then start a voyage.');
             return;
         }
 
@@ -116,8 +121,11 @@ class VoyageApp {
     setupControls() {
         document.getElementById('btnStart').addEventListener('click', () => {
             const underWay = this.state && (this.state.phase === 'sailing' || this.state.phase === 'paused');
-            if (underWay && !window.confirm('Replace the current voyage with a new one on the route in Settings?')) return;
-            this.command(() => Api.startVoyage(), 'New voyage started.');
+            if (underWay && !window.confirm('Replace the current voyage with a new one on this route?')) return;
+            this.command(async () => {
+                const saved = await this.saveRoute();
+                return saved.ok ? Api.startVoyage() : saved;
+            }, 'New voyage started.');
         });
         document.getElementById('btnPause').addEventListener('click', () => {
             this.command(() => Api.pauseVoyage(), 'Voyage paused.');
@@ -145,26 +153,43 @@ class VoyageApp {
         }
     }
 
-    // --- settings form ---------------------------------------------------------
+    // --- forms -----------------------------------------------------------------
+
+    setupRouteForm() {
+        this.routeForm.addEventListener('input', () => this.dirty.add(this.routeForm));
+    }
+
+    /** Save the route boxes if they changed. Resolves like an Api call. */
+    async saveRoute() {
+        const { changed } = this.changedSettings(this.routeForm);
+        if (Object.keys(changed).length > 0) {
+            const r = await Api.saveSettings(changed);
+            if (!r.ok) return r;
+            this.settings = r.data.settings;
+        }
+        this.dirty.delete(this.routeForm);
+        this.fillForm(this.routeForm, this.settings);
+        return { ok: true };
+    }
 
     setupSettingsForm() {
-        this.form.addEventListener('input', () => {
-            this.formDirty = true;
+        this.settingsForm.addEventListener('input', () => {
+            this.dirty.add(this.settingsForm);
             UI.showMessage('settingsMessage', '');
         });
-        this.form.addEventListener('submit', (event) => {
+        this.settingsForm.addEventListener('submit', (event) => {
             event.preventDefault();
             this.saveSettings();
         });
         document.getElementById('btnRevert').addEventListener('click', () => {
-            this.formDirty = false;
-            if (this.settings) this.fillForm(this.settings);
+            this.dirty.delete(this.settingsForm);
+            if (this.settings) this.fillForm(this.settingsForm, this.settings);
             UI.showMessage('settingsMessage', '');
         });
     }
 
-    fillForm(settings) {
-        for (const input of this.form.querySelectorAll('input[name]')) {
+    fillForm(form, settings) {
+        for (const input of form.querySelectorAll('input[name]')) {
             const value = settings[input.name];
             if (input.type === 'checkbox') {
                 input.checked = Boolean(value);
@@ -175,10 +200,10 @@ class VoyageApp {
     }
 
     /** The form's values that differ from the saved settings, or { errors } for blank numbers. */
-    changedSettings() {
+    changedSettings(form) {
         const changed = {};
         const errors = [];
-        for (const input of this.form.querySelectorAll('input[name]')) {
+        for (const input of form.querySelectorAll('input[name]')) {
             let value;
             if (input.type === 'checkbox') {
                 value = input.checked;
@@ -198,13 +223,13 @@ class VoyageApp {
 
     async saveSettings() {
         if (!this.settings) return;
-        const { changed, errors } = this.changedSettings();
+        const { changed, errors } = this.changedSettings(this.settingsForm);
         if (errors) {
             UI.showMessage('settingsMessage', errors.join('. '), 'error');
             return;
         }
         if (Object.keys(changed).length === 0) {
-            this.formDirty = false;
+            this.dirty.delete(this.settingsForm);
             UI.showMessage('settingsMessage', 'No changes to save.', 'success');
             return;
         }
@@ -214,9 +239,9 @@ class VoyageApp {
             UI.showMessage('settingsMessage', Api.errorMessage(r), 'error');
             return;
         }
-        this.formDirty = false;
+        this.dirty.delete(this.settingsForm);
         this.settings = r.data.settings;
-        this.fillForm(this.settings);
+        this.fillForm(this.settingsForm, this.settings);
         UI.showMessage('settingsMessage', 'Settings saved.', 'success');
     }
 }
