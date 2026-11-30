@@ -22,6 +22,7 @@ const SAVE_EVERY_TICKS = 60;
 const ARRIVAL_RADIUS_METERS = 100;
 const SOURCE_LABEL = 'voyage-simulator';
 const NO_GO_ANGLE = 45 * Math.PI / 180; // closest the boat sails to the wind
+const TACK_MARGIN_ANGLE = 10 * Math.PI / 180; // how far past the wind the destination goes before tacking
 
 /** Fill in defaults for options the simulator reads directly (see schema.js). */
 function resolveOptions(options) {
@@ -94,6 +95,7 @@ class VoyageSimulator {
       heading: resume ? saved.heading : navigation.calculateBearing(
         start.latitude, start.longitude, destination.latitude, destination.longitude
       ),
+      tack: null,
       cog: 0,
       sog: 0,
       stw: 0,
@@ -173,9 +175,15 @@ class VoyageSimulator {
     const bearingToDestination = navigation.calculateBearing(
       position.latitude, position.longitude, destination.latitude, destination.longitude
     );
-    this.state.heading = this.options.routeOptions.targetVMG
-      ? this.calculateVMGHeading(bearingToDestination, wx.windDirection, this.options.routeOptions.autoTack)
-      : bearingToDestination;
+    if (this.options.routeOptions.targetVMG) {
+      const course = this.calculateVMGHeading(
+        bearingToDestination, wx.windDirection, this.options.routeOptions.autoTack, this.state.tack
+      );
+      this.state.heading = course.heading;
+      this.state.tack = course.tack;
+    } else {
+      this.state.heading = bearingToDestination;
+    }
 
     const twa = weather.getTrueWindAngle(wx, this.state.heading);
     this.state.stw = polars.getBoatSpeed(this.state.polars, wx.windSpeed, twa);
@@ -293,27 +301,39 @@ class VoyageSimulator {
   }
 
   /**
-   * Heading toward the destination. If it lies inside the no-go zone and
-   * autoTack is on, sail close-hauled on whichever tack points closer to it.
+   * Heading toward the destination, and the tack in use ('port', 'starboard'
+   * or null when not beating). If the destination lies inside the no-go zone
+   * and autoTack is on, sail close-hauled. The boat holds its current tack
+   * until the destination is TACK_MARGIN_ANGLE past the wind on the other
+   * side; without that margin, wind noise flips the tack every tick.
    */
-  calculateVMGHeading(bearingToDestination, windDirection, autoTack) {
+  calculateVMGHeading(bearingToDestination, windDirection, autoTack, currentTack = null) {
+    // Positive when the destination is clockwise (to the right) of the wind
     const offWind = navigation.normalizeAngleSigned(bearingToDestination - windDirection);
     if (!autoTack || Math.abs(offWind) >= NO_GO_ANGLE) {
-      return bearingToDestination;
+      return { heading: bearingToDestination, tack: null };
     }
 
-    const starboardTack = navigation.normalizeAngle(windDirection - NO_GO_ANGLE);
-    const portTack = navigation.normalizeAngle(windDirection + NO_GO_ANGLE);
-    const offStarboard = Math.abs(navigation.normalizeAngleSigned(starboardTack - bearingToDestination));
-    const offPort = Math.abs(navigation.normalizeAngleSigned(portTack - bearingToDestination));
-    return offStarboard < offPort ? starboardTack : portTack;
+    let tack;
+    if (currentTack === 'starboard') {
+      tack = offWind > TACK_MARGIN_ANGLE ? 'port' : 'starboard';
+    } else if (currentTack === 'port') {
+      tack = offWind < -TACK_MARGIN_ANGLE ? 'starboard' : 'port';
+    } else {
+      // Not yet beating: take the tack that points closer to the destination
+      tack = offWind < 0 ? 'starboard' : 'port';
+    }
+
+    // Starboard tack has the wind on the starboard bow, so it heads left of the wind
+    const heading = tack === 'starboard' ? windDirection - NO_GO_ANGLE : windDirection + NO_GO_ANGLE;
+    return { heading: navigation.normalizeAngle(heading), tack };
   }
 
   /**
    * Publish the current state to SignalK
    */
   sendDeltas() {
-    const { position, destination, weather: wx, heading, stw } = this.state;
+    const { position, weather: wx, heading, stw } = this.state;
     const twa = weather.getTrueWindAngle(wx, heading);
 
     const values = [
@@ -329,9 +349,8 @@ class VoyageSimulator {
       { path: 'environment.wind.speedApparent', value: weather.getApparentWindSpeed(wx.windSpeed, twa, stw) },
       { path: 'environment.wind.angleApparent', value: weather.getApparentWindAngle(wx.windSpeed, twa, stw) },
       { path: 'environment.current', value: { drift: wx.currentSpeed, setTrue: wx.currentDirection } },
-      { path: 'environment.water.waves.significantHeight', value: wx.waveHeight },
-      { path: 'navigation.destination.latitude', value: destination.latitude },
-      { path: 'navigation.destination.longitude', value: destination.longitude }
+      // Not in the SignalK spec; kept for apps that want sea state (see README)
+      { path: 'environment.water.waves.significantHeight', value: wx.waveHeight }
     ];
 
     this.app.handleMessage(SOURCE_LABEL, {

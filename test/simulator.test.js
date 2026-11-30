@@ -158,19 +158,55 @@ test('course over ground stays within 0–360° when heading west of north', (t)
 
 test('a destination off the wind is steered for directly', (t) => {
   const sim = physics(t);
-  assert.equal(sim.calculateVMGHeading(rad(90), 0, true), rad(90));
+  assert.deepEqual(sim.calculateVMGHeading(rad(90), 0, true), { heading: rad(90), tack: null });
 });
 
 test('tack headings stay within 0–360° across north', (t) => {
   // Wind from 10°, destination due north: starboard tack at 325°
-  const heading = physics(t).calculateVMGHeading(0, rad(10), true);
+  const { heading, tack } = physics(t).calculateVMGHeading(0, rad(10), true);
   assert.ok(near(deg(heading), 325), `got ${deg(heading)}`);
+  assert.equal(tack, 'starboard');
 });
 
 test('the tack pointing closer to the destination is chosen across north', (t) => {
   // Wind from 350°, destination 10°: port tack at 35° is 25° off, starboard at 305° is 65° off
-  const heading = physics(t).calculateVMGHeading(rad(10), rad(350), true);
+  const { heading, tack } = physics(t).calculateVMGHeading(rad(10), rad(350), true);
   assert.ok(near(deg(heading), 35), `got ${deg(heading)}`);
+  assert.equal(tack, 'port');
+});
+
+test('the boat holds its tack until the destination is well past the wind', (t) => {
+  const sim = physics(t);
+  // Wind from north; destination 5° to the right would favor port, but stay on starboard
+  assert.equal(sim.calculateVMGHeading(rad(5), 0, true, 'starboard').tack, 'starboard');
+  // 15° to the right: past the 10° margin, tack
+  const tacked = sim.calculateVMGHeading(rad(15), 0, true, 'starboard');
+  assert.equal(tacked.tack, 'port');
+  assert.ok(near(deg(tacked.heading), 45));
+  // And the same the other way
+  assert.equal(sim.calculateVMGHeading(rad(-5), 0, true, 'port').tack, 'port');
+  assert.equal(sim.calculateVMGHeading(rad(-15), 0, true, 'port').tack, 'starboard');
+});
+
+test('a dead-upwind voyage in steady wind tacks a handful of times, not every tick', (t) => {
+  const sim = new VoyageSimulator(fakeApp(tempDir(t)), {
+    startPosition: '37.8, -122.4',
+    endPosition: '37.9, -122.4',
+    timeAcceleration: 10,
+    weatherConditions: { windDirection: 0, windVariation: 0, currentSpeed: 0 }
+  });
+  sim.start();
+  let ticks = 0;
+  let tacks = 0;
+  let tack = null;
+  while (!sim.state.voyageComplete && ticks < 5000) {
+    sim.update();
+    ticks++;
+    if (tack && sim.state.tack && sim.state.tack !== tack) tacks++;
+    tack = sim.state.tack || tack;
+  }
+  sim.stop();
+  assert.ok(tacks > 0 && tacks < 20, `${tacks} tacks in ${ticks} ticks`);
 });
 
 test('high time acceleration still arrives instead of circling the destination', (t) => {
@@ -196,4 +232,5 @@ test('deltas use spec paths for true heading and current', (t) => {
   assert.ok(Number.isFinite(values['navigation.headingTrue']));
   assert.equal(values['navigation.headingMagnetic'], undefined);
   assert.deepEqual(Object.keys(values['environment.current']).sort(), ['drift', 'setTrue']);
+  assert.ok(!Object.keys(values).some((p) => p.startsWith('navigation.destination')));
 });
