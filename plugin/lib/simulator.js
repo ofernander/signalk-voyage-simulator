@@ -20,6 +20,12 @@
  * The voyage is saved to STATE_FILE in the plugin data directory every
  * SAVE_EVERY_TICKS ticks, on every phase change and on stop, so a SignalK
  * restart picks up where it left off.
+ *
+ * With the setCourse setting on, the destination is also set in SignalK's
+ * Course API (app.setDestination) when a voyage starts or is restored sailing
+ * or paused, so the server's own course calculations run on the simulated
+ * voyage. It is never cleared, as on a real boat after arrival; the next
+ * voyage replaces it.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -79,6 +85,9 @@ class VoyageSimulator {
       this.newVoyage();
       return;
     }
+    if (this.phase === 'sailing' || this.phase === 'paused') {
+      this.setCourseDestination();
+    }
     if (this.phase === 'sailing') {
       this.startLoop();
     }
@@ -109,8 +118,31 @@ class VoyageSimulator {
       elapsed: 0
     });
     this.setPhase('sailing');
+    this.setCourseDestination();
     this.app.debug(`New voyage from ${s.startPosition} to ${s.endPosition}`);
     return { ok: true };
+  }
+
+  /**
+   * Set the voyage destination in SignalK's Course API, if the setCourse
+   * setting is on and the server provides app.setDestination (older servers
+   * do not). Failures are logged and do not affect the voyage.
+   */
+  setCourseDestination() {
+    if (!this.settings.get().setCourse) return;
+    if (typeof this.app.setDestination !== 'function') {
+      this.app.debug('This SignalK server has no Course API for plugins; destination not set');
+      return;
+    }
+    const { latitude, longitude } = this.state.destination;
+    const logFailure = (error) => this.app.error(`Failed to set the course destination: ${error.message}`);
+    try {
+      Promise.resolve(
+        this.app.setDestination({ position: { latitude, longitude }, arrivalCircle: ARRIVAL_RADIUS_METERS })
+      ).catch(logFailure);
+    } catch (error) {
+      logFailure(error);
+    }
   }
 
   pause() {

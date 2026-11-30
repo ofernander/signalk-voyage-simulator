@@ -349,3 +349,85 @@ test('deltas use spec paths for true heading and current', (t) => {
   assert.deepEqual(Object.keys(values['environment.current']).sort(), ['drift', 'setTrue']);
   assert.ok(!Object.keys(values).some((p) => p.startsWith('navigation.destination')));
 });
+
+// --- Course API destination ------------------------------------------------------
+
+/** makeSim with app.setDestination recording its calls (or failing). */
+function withCourseApi(dir, overrides = {}, { fail = false } = {}) {
+  const made = makeSim(dir, overrides);
+  made.destinations = [];
+  made.app.setDestination = async (dest) => {
+    made.destinations.push(dest);
+    if (fail) throw new Error('course rejected');
+  };
+  return made;
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a new voyage sets its destination in the Course API with the arrival radius', async (t) => {
+  const { sim, destinations } = withCourseApi(tempDir(t));
+  sim.start();
+  assert.deepEqual(destinations, [], 'idle start sets nothing');
+  sim.newVoyage();
+  assert.deepEqual(destinations, [{ position: DESTINATION, arrivalCircle: 100 }]);
+  sim.stop();
+});
+
+test('restoring a sailing or paused voyage sets the destination again; arrived does not', async (t) => {
+  const dir = tempDir(t);
+  const first = makeSim(dir).sim;
+  first.start();
+  first.newVoyage();
+  first.pause();
+  first.stop();
+
+  const paused = withCourseApi(dir);
+  paused.sim.start();
+  assert.equal(paused.destinations.length, 1);
+  paused.sim.stop();
+
+  const route = { startPosition: '37.8, -122.4', endPosition: '37.8001, -122.4' };
+  const arrivedDir = tempDir(t);
+  const arriving = makeSim(arrivedDir, route).sim;
+  arriving.start();
+  arriving.newVoyage();
+  arriving.update();
+  arriving.stop();
+
+  const arrived = withCourseApi(arrivedDir, route);
+  arrived.sim.start();
+  assert.equal(arrived.sim.phase, 'arrived');
+  assert.equal(arrived.destinations.length, 0);
+  arrived.sim.stop();
+});
+
+test('setCourse off leaves the Course API alone', (t) => {
+  const { sim, destinations } = withCourseApi(tempDir(t), { setCourse: false });
+  sim.start();
+  sim.newVoyage();
+  assert.deepEqual(destinations, []);
+  sim.stop();
+});
+
+test('servers without a Course API for plugins still sail', (t) => {
+  const { app, sim } = makeSim(tempDir(t));
+  assert.equal(app.setDestination, undefined);
+  sim.start();
+  sim.newVoyage();
+  sim.update();
+  assert.equal(sim.phase, 'sailing');
+  assert.deepEqual(app.calls.error, []);
+  sim.stop();
+});
+
+test('a rejected destination is logged and the voyage carries on', async (t) => {
+  const { app, sim } = withCourseApi(tempDir(t), {}, { fail: true });
+  sim.start();
+  sim.newVoyage();
+  await settle();
+  assert.match(app.calls.error[0], /Failed to set the course destination: course rejected/);
+  sim.update();
+  assert.equal(sim.phase, 'sailing');
+  sim.stop();
+});

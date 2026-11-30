@@ -29,7 +29,8 @@ const FIELDS = {
   currentDirection: { type: 'number', default: 180, min: 0, max: 360 },     // degrees true, toward
   waveHeight:       { type: 'number', default: 1, min: 0, max: 20 },        // meters
   autoTack:         { type: 'boolean', default: true },
-  targetVMG:        { type: 'boolean', default: true }
+  targetVMG:        { type: 'boolean', default: true },
+  setCourse:        { type: 'boolean', default: true }     // set the destination in SignalK's Course API
 };
 
 function defaults() {
