@@ -3,10 +3,9 @@
  * /plugins/signalk-voyage-simulator.
  *
  *   GET  /api/state          readonly   phase, voyage, wind, current, settings
- *   POST /api/voyage/start   readwrite  start a new voyage on the settings route
- *   POST /api/voyage/reset   readwrite  sail the current voyage again from its start
- *   POST /api/voyage/pause   readwrite  pause the sailing voyage
- *   POST /api/voyage/resume  readwrite  resume the paused voyage
+ *   POST /api/voyage/start   readwrite  sail: carry on a stopped voyage, or begin a new one
+ *   POST /api/voyage/stop    readwrite  hold the boat where it is
+ *   POST /api/voyage/reset   readwrite  boat to the settings start position, stopped
  *   PUT  /api/settings       admin      partial settings object
  *
  * SignalK makes plugin routes admin-only unless they are registered through
@@ -33,25 +32,19 @@ function registerRoutes(router, getContext) {
   }));
 
   at('readwrite').post('/api/voyage/start', handler(getContext, async (ctx) => {
-    ctx.simulator.newVoyage();
+    const r = ctx.simulator.startVoyage();
+    if (!r.ok) return [409, { error: r.error, message: 'The boat is already sailing.', state: snapshot(ctx) }];
+    return [200, { ok: true, state: snapshot(ctx) }];
+  }));
+
+  at('readwrite').post('/api/voyage/stop', handler(getContext, async (ctx) => {
+    const r = ctx.simulator.stopVoyage();
+    if (!r.ok) return [409, { error: r.error, message: 'The boat is not sailing.', state: snapshot(ctx) }];
     return [200, { ok: true, state: snapshot(ctx) }];
   }));
 
   at('readwrite').post('/api/voyage/reset', handler(getContext, async (ctx) => {
-    const r = ctx.simulator.resetVoyage();
-    if (!r.ok) return [409, { error: r.error, message: 'There is no voyage to reset.', state: snapshot(ctx) }];
-    return [200, { ok: true, state: snapshot(ctx) }];
-  }));
-
-  at('readwrite').post('/api/voyage/pause', handler(getContext, async (ctx) => {
-    const r = ctx.simulator.pause();
-    if (!r.ok) return [409, { error: r.error, message: 'No voyage is sailing.', state: snapshot(ctx) }];
-    return [200, { ok: true, state: snapshot(ctx) }];
-  }));
-
-  at('readwrite').post('/api/voyage/resume', handler(getContext, async (ctx) => {
-    const r = ctx.simulator.resume();
-    if (!r.ok) return [409, { error: r.error, message: 'No voyage is paused.', state: snapshot(ctx) }];
+    ctx.simulator.resetVoyage();
     return [200, { ok: true, state: snapshot(ctx) }];
   }));
 

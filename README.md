@@ -4,13 +4,13 @@ Test your SignalK plugins and apps without leaving the dock. SignalK-Voyage-Simu
 > **For test servers only.** The simulator publishes its position and boat data as your own vessel's. Don't enable it on a SignalK server that is navigating a real boat.
 
 ## Features
-- **Start, pause, resume and reset voyages** from a webapp inside the SignalK admin, or full screen. Reset sails the same voyage again from its start.
+- **Start, Stop and Reset** from a webapp inside the SignalK admin, or full screen. Stop holds the boat where it is and Start carries on from there; Reset moves the boat back to the start position, stopped. A stopped boat is published with zero speed, so charts stop moving it.
 - **Paste a start and destination** as latitude, longitude. The destination is set in SignalK's course, so navigation apps show bearing, distance and ETA to it.
 - **Realistic sailing**: boat speed from a polar table, leeway, current, and automatic tacking when the destination is upwind.
 - **Synthetic weather**: wind that builds, eases and shifts within ranges you set, plus current and waves.
 - **Time acceleration** from slow motion to 1000×, changed live without restarting the voyage.
-- **Survives restarts**: a voyage picks up where it left off after SignalK restarts, sailing or paused.
-- **Optional auto start** when the plugin starts, for unattended test rigs.
+- **Survives restarts**: a voyage keeps its progress across SignalK restarts and waits stopped until you press Start.
+- **Optional auto start** for unattended test rigs: sails on, or starts a new voyage, as soon as the plugin starts.
 
 ## Requirements
 - SignalK server with node 18 or newer.
@@ -19,7 +19,7 @@ Test your SignalK plugins and apps without leaving the dock. SignalK-Voyage-Simu
 1. Install **SignalK-Voyage-Simulator** from the SignalK App Store and restart SignalK.
 2. In the SignalK admin, open **Plugin Config** and enable **SignalK-Voyage-Simulator**.
 3. Open **SignalK-Voyage-Simulator** from the **Webapps** menu. Optionally set the weather and time acceleration on the **Settings** tab.
-4. On the **Voyage** tab, paste a start position and destination and press **Start new voyage**.
+4. On the **Voyage** tab, paste a start position and destination and press **Start**. To sail a different route later, enter it and press **Reset**, then **Start**.
 
 Changing the route or settings needs a SignalK admin login. Timing, weather and autopilot changes apply immediately.
 

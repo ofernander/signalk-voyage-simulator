@@ -8,7 +8,7 @@ const UI = {
     STATUS: {
         idle: 'Idle',
         sailing: 'Sailing',
-        paused: 'Paused',
+        stopped: 'Stopped',
         arrived: 'Arrived'
     },
 

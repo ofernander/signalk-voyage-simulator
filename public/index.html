@@ -33,7 +33,7 @@
                     <div class="card">
                         <div class="card-header">
                             <h2>Route</h2>
-                            <div class="card-subtitle">Paste positions as "latitude, longitude" in decimal degrees. Start new voyage sails this route.</div>
+                            <div class="card-subtitle">Paste positions as "latitude, longitude" in decimal degrees. Reset moves the boat to this start position; Start sails it.</div>
                         </div>
                         <div class="card-body">
                             <form id="routeForm" novalidate>
@@ -58,9 +58,8 @@
                         </div>
                         <div class="card-body">
                             <div class="button-group">
-                                <button id="btnStart" type="button" class="btn btn-primary">Start new voyage</button>
-                                <button id="btnPause" type="button" class="btn btn-secondary">Pause</button>
-                                <button id="btnResume" type="button" class="btn btn-secondary">Resume</button>
+                                <button id="btnStart" type="button" class="btn btn-primary">Start</button>
+                                <button id="btnStop" type="button" class="btn btn-secondary">Stop</button>
                                 <button id="btnReset" type="button" class="btn btn-secondary">Reset</button>
                             </div>
                             <div id="controlMessage" class="message" hidden></div>
@@ -73,7 +72,7 @@
                             <div class="card-subtitle">Speeds in knots, distances in nautical miles, times in simulated time</div>
                         </div>
                         <div class="card-body">
-                            <div id="boatEmpty" class="empty-state"><p>Start a voyage to see live data.</p></div>
+                            <div id="boatEmpty" class="empty-state"><p>Press Start or Reset to see live data.</p></div>
                             <div id="boatGrid" class="info-grid" hidden>
                                 <div class="info-item"><div class="info-label">Position</div><div id="vPosition" class="info-value">—</div></div>
                                 <div class="info-item"><div class="info-label">Speed over ground</div><div id="vSog" class="info-value">—</div><div id="vStw" class="info-sub"></div></div>
@@ -91,7 +90,7 @@
                             <div class="card-subtitle">Simulated wind, current and sea state</div>
                         </div>
                         <div class="card-body">
-                            <div id="conditionsEmpty" class="empty-state"><p>Start a voyage to see live data.</p></div>
+                            <div id="conditionsEmpty" class="empty-state"><p>Press Start or Reset to see live data.</p></div>
                             <div id="conditionsGrid" class="info-grid" hidden>
                                 <div class="info-item"><div class="info-label">True wind</div><div id="wTrue" class="info-value">—</div><div id="wTrueAngle" class="info-sub"></div></div>
                                 <div class="info-item"><div class="info-label">Apparent wind</div><div id="wApparent" class="info-value">—</div><div id="wApparentAngle" class="info-sub"></div></div>
@@ -135,8 +134,8 @@
                                     </div>
                                 </div>
                                 <div class="form-group">
-                                    <label class="form-check"><input name="autoStart" type="checkbox"> Start a voyage when the plugin starts</label>
-                                    <div class="form-help">When there is no voyage under way. A paused voyage stays paused.</div>
+                                    <label class="form-check"><input name="autoStart" type="checkbox"> Sail when the plugin starts</label>
+                                    <div class="form-help">Carries on a voyage that was sailing, or starts a new one if there is none. Off: after a SignalK restart a voyage that was sailing waits stopped. A voyage you stopped always stays stopped.</div>
                                 </div>
                             </div>
 

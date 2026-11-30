@@ -73,17 +73,16 @@ class VoyageApp {
 
     renderControls() {
         const phase = this.state ? this.state.phase : null;
-        document.getElementById('btnStart').disabled = this.busy || !phase;
-        document.getElementById('btnPause').disabled = this.busy || phase !== 'sailing';
-        document.getElementById('btnResume').disabled = this.busy || phase !== 'paused';
-        document.getElementById('btnReset').disabled = this.busy || !phase || phase === 'idle';
+        document.getElementById('btnStart').disabled = this.busy || !phase || phase === 'sailing';
+        document.getElementById('btnStop').disabled = this.busy || phase !== 'sailing';
+        document.getElementById('btnReset').disabled = this.busy || !phase;
     }
 
     renderVoyage(voyage) {
         UI.toggle('boatEmpty', !voyage);
         UI.toggle('boatGrid', Boolean(voyage));
         if (!voyage) {
-            UI.setText('routeSummary', 'No voyage yet. Enter the route above, then start a voyage.');
+            UI.setText('routeSummary', 'No voyage yet. Enter the route above, then press Start.');
             return;
         }
 
@@ -119,24 +118,27 @@ class VoyageApp {
     // --- voyage controls -------------------------------------------------------
 
     setupControls() {
+        // Start and Reset save the route boxes first: Start uses them when it
+        // begins a new voyage, Reset always moves the boat to their start.
         document.getElementById('btnStart').addEventListener('click', () => {
-            const underWay = this.state && (this.state.phase === 'sailing' || this.state.phase === 'paused');
-            if (underWay && !window.confirm('Replace the current voyage with a new one on this route?')) return;
-            this.command(async () => {
-                const saved = await this.saveRoute();
-                return saved.ok ? Api.startVoyage() : saved;
-            }, 'New voyage started.');
+            const carryOn = this.state && this.state.phase === 'stopped';
+            this.command(() => this.withRouteSaved(() => Api.startVoyage()), carryOn ? 'Sailing on.' : 'New voyage started.');
         });
-        document.getElementById('btnPause').addEventListener('click', () => {
-            this.command(() => Api.pauseVoyage(), 'Voyage paused.');
-        });
-        document.getElementById('btnResume').addEventListener('click', () => {
-            this.command(() => Api.resumeVoyage(), 'Voyage resumed.');
+        document.getElementById('btnStop').addEventListener('click', () => {
+            this.command(() => Api.stopVoyage(), 'Stopped.');
         });
         document.getElementById('btnReset').addEventListener('click', () => {
-            if (!window.confirm('Put the boat back at the start of this voyage and sail it again?')) return;
-            this.command(() => Api.resetVoyage(), 'Voyage reset to its start.');
+            const voyage = this.state && this.state.voyage;
+            const underWay = voyage && this.state.phase !== 'arrived' && voyage.elapsed > 0;
+            if (underWay && !window.confirm('Move the boat back to the start position? Progress on this voyage is lost.')) return;
+            this.command(() => this.withRouteSaved(() => Api.resetVoyage()), 'Boat moved to the start position. Press Start to sail.');
         });
+    }
+
+    /** Save changed route boxes, then make the call. Resolves like an Api call. */
+    async withRouteSaved(call) {
+        const saved = await this.saveRoute();
+        return saved.ok ? call() : saved;
     }
 
     async command(call, successText) {
