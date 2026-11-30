@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SignalK Voyage Simulator</title>
+    <link rel="stylesheet" href="css/core.css">
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <div class="header">
+            <div class="header-content">
+                <h1>SignalK-Voyage-Simulator</h1>
+                <div class="status-indicator">
+                    <span class="status-dot"></span>
+                    <span class="status-text">Connecting...</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="tabs">
+            <button class="tab active" data-tab="voyage">Voyage</button>
+            <button class="tab" data-tab="settings">Settings</button>
+        </div>
+
+        <!-- Main Content -->
+        <div class="main-content">
+            <!-- Voyage Tab -->
+            <div id="voyage" class="tab-content active">
+                <div class="main-content">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Controls</h2>
+                            <div id="routeSummary" class="card-subtitle">No voyage yet</div>
+                        </div>
+                        <div class="card-body">
+                            <div class="button-group">
+                                <button id="btnStart" type="button" class="btn btn-primary">Start new voyage</button>
+                                <button id="btnPause" type="button" class="btn btn-secondary">Pause</button>
+                                <button id="btnResume" type="button" class="btn btn-secondary">Resume</button>
+                            </div>
+                            <div id="controlMessage" class="message" hidden></div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Boat</h2>
+                            <div class="card-subtitle">Speeds in knots, distances in nautical miles, times in simulated time</div>
+                        </div>
+                        <div class="card-body">
+                            <div id="boatEmpty" class="empty-state"><p>Start a voyage to see live data.</p></div>
+                            <div id="boatGrid" class="info-grid" hidden>
+                                <div class="info-item"><div class="info-label">Position</div><div id="vPosition" class="info-value">—</div></div>
+                                <div class="info-item"><div class="info-label">Speed over ground</div><div id="vSog" class="info-value">—</div><div id="vStw" class="info-sub"></div></div>
+                                <div class="info-item"><div class="info-label">Heading</div><div id="vHeading" class="info-value">—</div><div id="vCog" class="info-sub"></div></div>
+                                <div class="info-item"><div class="info-label">Distance to go</div><div id="vDistance" class="info-value">—</div><div id="vTimeToGo" class="info-sub"></div></div>
+                                <div class="info-item"><div class="info-label">Elapsed</div><div id="vElapsed" class="info-value">—</div></div>
+                                <div class="info-item"><div class="info-label">Point of sail</div><div id="vTack" class="info-value">—</div><div id="vLeeway" class="info-sub"></div></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Conditions</h2>
+                            <div class="card-subtitle">Simulated wind, current and sea state</div>
+                        </div>
+                        <div class="card-body">
+                            <div id="conditionsEmpty" class="empty-state"><p>Start a voyage to see live data.</p></div>
+                            <div id="conditionsGrid" class="info-grid" hidden>
+                                <div class="info-item"><div class="info-label">True wind</div><div id="wTrue" class="info-value">—</div><div id="wTrueAngle" class="info-sub"></div></div>
+                                <div class="info-item"><div class="info-label">Apparent wind</div><div id="wApparent" class="info-value">—</div><div id="wApparentAngle" class="info-sub"></div></div>
+                                <div class="info-item"><div class="info-label">Current</div><div id="cCurrent" class="info-value">—</div></div>
+                                <div class="info-item"><div class="info-label">Wave height</div><div id="cWaves" class="info-value">—</div></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Settings Tab -->
+            <div id="settings" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Settings</h2>
+                        <div class="card-subtitle">Timing, weather and autopilot changes apply immediately. Route changes apply to the next voyage.</div>
+                    </div>
+                    <div class="card-body">
+                        <form id="settingsForm" novalidate>
+                            <div class="form-section">
+                                <h3>Route</h3>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="startPosition">Start position</label>
+                                        <input id="startPosition" name="startPosition" type="text" class="form-control" placeholder="37.8, -122.4" autocomplete="off">
+                                        <div class="form-help">Paste as "latitude, longitude" in decimal degrees.</div>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="endPosition">Destination</label>
+                                        <input id="endPosition" name="endPosition" type="text" class="form-control" placeholder="38.0, -122.0" autocomplete="off">
+                                        <div class="form-help">Paste as "latitude, longitude" in decimal degrees.</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="form-section">
+                                <h3>Timing</h3>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="updateInterval">Update interval (seconds)</label>
+                                        <input id="updateInterval" name="updateInterval" type="number" class="form-control" min="0.1" max="60" step="any">
+                                        <div class="form-help">How often data is published. 0.1–60.</div>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="timeAcceleration">Time acceleration</label>
+                                        <input id="timeAcceleration" name="timeAcceleration" type="number" class="form-control" min="0.1" max="1000" step="any">
+                                        <div class="form-help">1 is real time, 10 is ten times faster. 0.1–1000.</div>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-check"><input name="autoStart" type="checkbox"> Start a voyage when the plugin starts</label>
+                                    <div class="form-help">When there is no voyage under way. A paused voyage stays paused.</div>
+                                </div>
+                            </div>
+
+                            <div class="form-section">
+                                <h3>Weather</h3>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="windSpeedMin">Min wind speed (m/s)</label>
+                                        <input id="windSpeedMin" name="windSpeedMin" type="number" class="form-control" min="0" max="50" step="any">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="windSpeedMax">Max wind speed (m/s)</label>
+                                        <input id="windSpeedMax" name="windSpeedMax" type="number" class="form-control" min="0" max="50" step="any">
+                                    </div>
+                                </div>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="windDirection">Wind direction (°true, from)</label>
+                                        <input id="windDirection" name="windDirection" type="number" class="form-control" min="0" max="360" step="any">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="windVariation">Wind shift (± degrees)</label>
+                                        <input id="windVariation" name="windVariation" type="number" class="form-control" min="0" max="180" step="any">
+                                    </div>
+                                </div>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="currentSpeed">Current speed (m/s)</label>
+                                        <input id="currentSpeed" name="currentSpeed" type="number" class="form-control" min="0" max="10" step="any">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="currentDirection">Current direction (°true, toward)</label>
+                                        <input id="currentDirection" name="currentDirection" type="number" class="form-control" min="0" max="360" step="any">
+                                    </div>
+                                </div>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="waveHeight">Starting wave height (m)</label>
+                                        <input id="waveHeight" name="waveHeight" type="number" class="form-control" min="0" max="20" step="any">
+                                        <div class="form-help">Waves then build or ease with the wind.</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="form-section">
+                                <h3>Autopilot</h3>
+                                <div class="form-group">
+                                    <label class="form-check"><input name="targetVMG" type="checkbox"> Sail upwind angles</label>
+                                    <div class="form-help">Off: steer straight for the destination, even head to wind.</div>
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-check"><input name="autoTack" type="checkbox"> Tack when the destination is upwind</label>
+                                </div>
+                            </div>
+
+                            <div class="button-group">
+                                <button type="submit" class="btn btn-primary">Save settings</button>
+                                <button id="btnRevert" type="button" class="btn btn-small">Revert</button>
+                            </div>
+                            <div id="settingsMessage" class="message" hidden></div>
+                            <p class="form-help">Saving settings needs a SignalK admin login. The polar file is set in the SignalK plugin config.</p>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>SignalK Voyage Simulator &nbsp;·&nbsp;
+                <a href="https://github.com/ofernander/signalk-voyage-simulator" target="_blank" rel="noopener">
+                    <svg height="14" width="14" viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
+                    </svg>
+                    GitHub
+                </a>
+            </p>
+        </footer>
+    </div>
+
+    <script src="js/api.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/main.js"></script>
+</body>
+</html>

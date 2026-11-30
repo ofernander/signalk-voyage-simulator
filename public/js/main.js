@@ -1,0 +1,221 @@
+/**
+ * SignalK Voyage Simulator - Main Application
+ *
+ * Polls GET /api/state every POLL_MS and renders the voyage, conditions and
+ * settings. Buttons call the voyage routes; the settings form sends only the
+ * fields that changed. While the form has unsaved edits, polling does not
+ * overwrite it.
+ */
+const POLL_MS = 1000;
+
+class VoyageApp {
+    constructor() {
+        this.state = null;
+        this.settings = null;     // last settings from the server
+        this.formDirty = false;   // user is editing settings; don't overwrite
+        this.busy = false;        // a button request is in flight
+        this.form = document.getElementById('settingsForm');
+        this.init();
+    }
+
+    init() {
+        this.setupTabs();
+        this.setupControls();
+        this.setupSettingsForm();
+        this.refresh();
+        setInterval(() => this.refresh(), POLL_MS);
+    }
+
+    setupTabs() {
+        const tabs = document.querySelectorAll('.tab');
+        const tabContents = document.querySelectorAll('.tab-content');
+
+        tabs.forEach(tab => {
+            tab.addEventListener('click', () => {
+                tabs.forEach(t => t.classList.remove('active'));
+                tabContents.forEach(c => c.classList.remove('active'));
+                tab.classList.add('active');
+                document.getElementById(tab.dataset.tab).classList.add('active');
+            });
+        });
+    }
+
+    // --- state -----------------------------------------------------------------
+
+    async refresh() {
+        const r = await Api.getState();
+        if (!r.ok) {
+            this.state = null;
+            const text = r.status === 503 ? 'Plugin not running' : 'Disconnected';
+            UI.updateStatus('offline', text);
+            this.renderControls();
+            return;
+        }
+        this.state = r.data;
+        this.render();
+    }
+
+    render() {
+        const { phase, voyage } = this.state;
+        UI.updateStatus(phase);
+        this.renderControls();
+        this.renderVoyage(voyage);
+        this.renderConditions(voyage ? this.state : null);
+
+        this.settings = this.state.settings;
+        if (!this.formDirty) this.fillForm(this.settings);
+    }
+
+    renderControls() {
+        const phase = this.state ? this.state.phase : null;
+        document.getElementById('btnStart').disabled = this.busy || !phase;
+        document.getElementById('btnPause').disabled = this.busy || phase !== 'sailing';
+        document.getElementById('btnResume').disabled = this.busy || phase !== 'paused';
+    }
+
+    renderVoyage(voyage) {
+        UI.toggle('boatEmpty', !voyage);
+        UI.toggle('boatGrid', Boolean(voyage));
+        if (!voyage) {
+            UI.setText('routeSummary', 'No voyage yet. Set the route in Settings, then start a voyage.');
+            return;
+        }
+
+        UI.setText('routeSummary', `${UI.formatPosition(voyage.start)}  →  ${UI.formatPosition(voyage.destination)}`);
+        UI.setText('vPosition', UI.formatPosition(voyage.position));
+        UI.setValue('vSog', UI.knots(voyage.sog), 'kn');
+        UI.setText('vStw', `Through water ${UI.knots(voyage.stw)} kn`);
+        UI.setValue('vHeading', UI.degrees(voyage.heading), '°T');
+        UI.setText('vCog', `Course over ground ${UI.degrees(voyage.cog)}°T`);
+        UI.setValue('vDistance', UI.nauticalMiles(voyage.distanceToGo), 'nm');
+        UI.setText('vTimeToGo', voyage.timeToGo === null ? '' : `About ${UI.formatDuration(voyage.timeToGo)} to go`);
+        UI.setText('vElapsed', UI.formatDuration(voyage.elapsed));
+
+        const twa = this.state.wind.angleTrue;
+        UI.setText('vTack', `${twa < 0 ? 'Port' : 'Starboard'} tack`);
+        UI.setText('vLeeway', `${UI.pointOfSail(twa)} · leeway ${UI.angleSide(voyage.leeway)}`);
+    }
+
+    renderConditions(state) {
+        UI.toggle('conditionsEmpty', !state);
+        UI.toggle('conditionsGrid', Boolean(state));
+        if (!state) return;
+
+        const { wind, current } = state;
+        UI.setValue('wTrue', UI.knots(wind.speedTrue), `kn from ${UI.degrees(wind.directionTrue)}°T`);
+        UI.setText('wTrueAngle', `Angle ${UI.angleSide(wind.angleTrue)}`);
+        UI.setValue('wApparent', UI.knots(wind.speedApparent), 'kn');
+        UI.setText('wApparentAngle', `Angle ${UI.angleSide(wind.angleApparent)}`);
+        UI.setValue('cCurrent', UI.knots(current.drift), `kn toward ${UI.degrees(current.setTrue)}°T`);
+        UI.setValue('cWaves', state.waveHeight.toFixed(1), 'm');
+    }
+
+    // --- voyage controls -------------------------------------------------------
+
+    setupControls() {
+        document.getElementById('btnStart').addEventListener('click', () => {
+            const underWay = this.state && (this.state.phase === 'sailing' || this.state.phase === 'paused');
+            if (underWay && !window.confirm('Replace the current voyage with a new one on the route in Settings?')) return;
+            this.command(() => Api.startVoyage(), 'New voyage started.');
+        });
+        document.getElementById('btnPause').addEventListener('click', () => {
+            this.command(() => Api.pauseVoyage(), 'Voyage paused.');
+        });
+        document.getElementById('btnResume').addEventListener('click', () => {
+            this.command(() => Api.resumeVoyage(), 'Voyage resumed.');
+        });
+    }
+
+    async command(call, successText) {
+        this.busy = true;
+        this.renderControls();
+        const r = await call();
+        this.busy = false;
+        UI.showMessage('controlMessage', r.ok ? successText : Api.errorMessage(r), r.ok ? 'success' : 'error');
+        if (r.data.state) {
+            this.state = r.data.state;
+            this.render();
+        } else {
+            this.renderControls();
+        }
+    }
+
+    // --- settings form ---------------------------------------------------------
+
+    setupSettingsForm() {
+        this.form.addEventListener('input', () => {
+            this.formDirty = true;
+            UI.showMessage('settingsMessage', '');
+        });
+        this.form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            this.saveSettings();
+        });
+        document.getElementById('btnRevert').addEventListener('click', () => {
+            this.formDirty = false;
+            if (this.settings) this.fillForm(this.settings);
+            UI.showMessage('settingsMessage', '');
+        });
+    }
+
+    fillForm(settings) {
+        for (const input of this.form.querySelectorAll('input[name]')) {
+            const value = settings[input.name];
+            if (input.type === 'checkbox') {
+                input.checked = Boolean(value);
+            } else {
+                input.value = value === undefined ? '' : String(value);
+            }
+        }
+    }
+
+    /** The form's values that differ from the saved settings, or { errors } for blank numbers. */
+    changedSettings() {
+        const changed = {};
+        const errors = [];
+        for (const input of this.form.querySelectorAll('input[name]')) {
+            let value;
+            if (input.type === 'checkbox') {
+                value = input.checked;
+            } else if (input.type === 'number') {
+                if (input.value.trim() === '') {
+                    errors.push(`${input.labels[0].textContent} is required`);
+                    continue;
+                }
+                value = Number(input.value);
+            } else {
+                value = input.value.trim();
+            }
+            if (value !== this.settings[input.name]) changed[input.name] = value;
+        }
+        return errors.length ? { errors } : { changed };
+    }
+
+    async saveSettings() {
+        if (!this.settings) return;
+        const { changed, errors } = this.changedSettings();
+        if (errors) {
+            UI.showMessage('settingsMessage', errors.join('. '), 'error');
+            return;
+        }
+        if (Object.keys(changed).length === 0) {
+            this.formDirty = false;
+            UI.showMessage('settingsMessage', 'No changes to save.', 'success');
+            return;
+        }
+
+        const r = await Api.saveSettings(changed);
+        if (!r.ok) {
+            UI.showMessage('settingsMessage', Api.errorMessage(r), 'error');
+            return;
+        }
+        this.formDirty = false;
+        this.settings = r.data.settings;
+        this.fillForm(this.settings);
+        UI.showMessage('settingsMessage', 'Settings saved.', 'success');
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    window.voyageApp = new VoyageApp();
+});

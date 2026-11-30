@@ -11,6 +11,7 @@
   },
   "keywords": [
     "signalk-node-server-plugin",
+    "signalk-embeddable-webapp",
     "signalk-category-utility"
   ],
   "signalk-plugin-enabled-by-default": false,
@@ -19,6 +20,7 @@
   },
   "files": [
     "plugin/",
+    "public/",
     "test/",
     "CHANGELOG.md"
   ],
