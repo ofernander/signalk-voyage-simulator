@@ -122,6 +122,37 @@ test('pause and resume refuse the wrong phase', (t) => {
   sim.stop();
 });
 
+test('reset sails the same route again from the start with the clock at zero', (t) => {
+  const { sim, settings } = makeSim(tempDir(t));
+  sim.start();
+  sim.newVoyage();
+  sail(sim, 5);
+  sim.pause();
+  settings.update({ endPosition: '40, -70' });
+
+  assert.deepEqual(sim.resetVoyage(), { ok: true });
+  const { voyage } = sim.getState();
+  assert.equal(sim.phase, 'sailing');
+  assert.deepEqual(voyage.position, START);
+  assert.deepEqual(voyage.destination, DESTINATION, 'route from the voyage, not the settings');
+  assert.equal(voyage.elapsed, 0);
+  sim.stop();
+});
+
+test('reset works after arriving and refuses when there is no voyage', (t) => {
+  const route = { startPosition: '37.8, -122.4', endPosition: '37.8001, -122.4' };
+  const { sim } = makeSim(tempDir(t), route);
+  sim.start();
+  assert.deepEqual(sim.resetVoyage(), { ok: false, error: 'no_voyage' });
+  sim.newVoyage();
+  sim.update();
+  assert.equal(sim.phase, 'arrived');
+  sim.resetVoyage();
+  assert.equal(sim.phase, 'sailing');
+  assert.deepEqual(sim.getState().voyage.position, START);
+  sim.stop();
+});
+
 // --- resume across plugin restarts ---------------------------------------------
 
 test('a plugin restart resumes a sailing voyage where it was', (t) => {
@@ -400,6 +431,15 @@ test('restoring a sailing or paused voyage sets the destination again; arrived d
   assert.equal(arrived.sim.phase, 'arrived');
   assert.equal(arrived.destinations.length, 0);
   arrived.sim.stop();
+});
+
+test('reset sets the destination in the Course API again', (t) => {
+  const { sim, destinations } = withCourseApi(tempDir(t));
+  sim.start();
+  sim.newVoyage();
+  sim.resetVoyage();
+  assert.equal(destinations.length, 2);
+  sim.stop();
 });
 
 test('setCourse off leaves the Course API alone', (t) => {

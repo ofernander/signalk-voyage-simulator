@@ -108,8 +108,24 @@ class VoyageSimulator {
   /** Start a new voyage on the route in the current settings, replacing any other. */
   newVoyage() {
     const s = this.settings.get();
-    const start = parsePosition(s.startPosition, 'Start position');
-    const destination = parsePosition(s.endPosition, 'End position');
+    this.launch(parsePosition(s.startPosition, 'Start position'), parsePosition(s.endPosition, 'End position'));
+    this.app.debug(`New voyage from ${s.startPosition} to ${s.endPosition}`);
+    return { ok: true };
+  }
+
+  /**
+   * Put the boat back at the start of the current voyage and sail it again on
+   * the same route, even if the route in the settings has changed since.
+   */
+  resetVoyage() {
+    if (!this.state) return { ok: false, error: 'no_voyage' };
+    this.launch(this.state.start, this.state.destination);
+    this.app.debug('Voyage reset to its start');
+    return { ok: true };
+  }
+
+  /** Sail from start to destination with a fresh voyage state and clock. */
+  launch(start, destination) {
     this.state = this.buildState({
       start,
       destination,
@@ -119,8 +135,6 @@ class VoyageSimulator {
     });
     this.setPhase('sailing');
     this.setCourseDestination();
-    this.app.debug(`New voyage from ${s.startPosition} to ${s.endPosition}`);
-    return { ok: true };
   }
 
   /**

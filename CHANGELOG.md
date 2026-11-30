@@ -5,7 +5,7 @@
 First release.
 
 - Simulates a sailing voyage from a start position to a destination and publishes it to SignalK as live data.
-- Webapp inside the SignalK admin, or full screen at `/signalk-voyage-simulator/`: start, pause and resume voyages, watch live boat and weather data, and edit settings.
+- Webapp inside the SignalK admin, or full screen at `/signalk-voyage-simulator/`: start, pause, resume and reset voyages, watch live boat and weather data, and edit settings.
 - Boat speed from a polar table, built in or loaded from a file, with leeway and current.
 - Sets the voyage destination in SignalK's Course API, so navigation apps follow it (can be turned off).
 - Automatic tacking when the destination is upwind.

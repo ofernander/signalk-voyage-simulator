@@ -4,7 +4,7 @@ Test your SignalK plugins and apps without leaving the dock. SignalK-Voyage-Simu
 > **For test servers only.** The simulator publishes its position and boat data as your own vessel's. Don't enable it on a SignalK server that is navigating a real boat.
 
 ## Features
-- **Start, pause and resume voyages** from a webapp inside the SignalK admin, or full screen.
+- **Start, pause, resume and reset voyages** from a webapp inside the SignalK admin, or full screen. Reset sails the same voyage again from its start.
 - **Paste a start and destination** as latitude, longitude. The destination is set in SignalK's course, so navigation apps show bearing, distance and ETA to it.
 - **Realistic sailing**: boat speed from a polar table, leeway, current, and automatic tacking when the destination is upwind.
 - **Synthetic weather**: wind that builds, eases and shifts within ranges you set, plus current and waves.

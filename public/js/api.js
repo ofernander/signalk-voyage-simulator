@@ -34,6 +34,10 @@ const Api = {
         return this.request('POST', '/voyage/start');
     },
 
+    resetVoyage() {
+        return this.request('POST', '/voyage/reset');
+    },
+
     pauseVoyage() {
         return this.request('POST', '/voyage/pause');
     },

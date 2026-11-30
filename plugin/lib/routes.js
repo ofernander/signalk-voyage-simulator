@@ -4,6 +4,7 @@
  *
  *   GET  /api/state          readonly   phase, voyage, wind, current, settings
  *   POST /api/voyage/start   readwrite  start a new voyage on the settings route
+ *   POST /api/voyage/reset   readwrite  sail the current voyage again from its start
  *   POST /api/voyage/pause   readwrite  pause the sailing voyage
  *   POST /api/voyage/resume  readwrite  resume the paused voyage
  *   PUT  /api/settings       admin      partial settings object
@@ -33,6 +34,12 @@ function registerRoutes(router, getContext) {
 
   at('readwrite').post('/api/voyage/start', handler(getContext, async (ctx) => {
     ctx.simulator.newVoyage();
+    return [200, { ok: true, state: snapshot(ctx) }];
+  }));
+
+  at('readwrite').post('/api/voyage/reset', handler(getContext, async (ctx) => {
+    const r = ctx.simulator.resetVoyage();
+    if (!r.ok) return [409, { error: r.error, message: 'There is no voyage to reset.', state: snapshot(ctx) }];
     return [200, { ok: true, state: snapshot(ctx) }];
   }));
 

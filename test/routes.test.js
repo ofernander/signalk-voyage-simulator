@@ -39,6 +39,7 @@ function fakeSimulator(over = {}) {
     calls,
     getState: () => ({ phase: 'idle', voyage: null }),
     newVoyage: () => { calls.push('start'); return { ok: true }; },
+    resetVoyage: () => { calls.push('reset'); return { ok: true }; },
     pause: () => { calls.push('pause'); return { ok: true }; },
     resume: () => { calls.push('resume'); return { ok: true }; },
     ...over
@@ -66,6 +67,7 @@ test('access levels: state readonly, voyage controls readwrite, settings admin',
   const { routes } = setup(t);
   assert.equal(routes['GET /api/state'].level, 'readonly');
   assert.equal(routes['POST /api/voyage/start'].level, 'readwrite');
+  assert.equal(routes['POST /api/voyage/reset'].level, 'readwrite');
   assert.equal(routes['POST /api/voyage/pause'].level, 'readwrite');
   assert.equal(routes['POST /api/voyage/resume'].level, 'readwrite');
   assert.equal(routes['PUT /api/settings'].level, 'admin');
@@ -97,12 +99,12 @@ test('state includes the simulator snapshot and the settings', async (t) => {
 
 test('voyage controls call the simulator', async (t) => {
   const { call, simulator } = setup(t);
-  for (const action of ['start', 'pause', 'resume']) {
+  for (const action of ['start', 'reset', 'pause', 'resume']) {
     const res = await call(`POST /api/voyage/${action}`);
     assert.equal(res.statusCode, 200, action);
     assert.equal(res.body.ok, true);
   }
-  assert.deepEqual(simulator.calls, ['start', 'pause', 'resume']);
+  assert.deepEqual(simulator.calls, ['start', 'reset', 'pause', 'resume']);
 });
 
 test('pause and resume in the wrong phase answer 409', async (t) => {
@@ -113,6 +115,13 @@ test('pause and resume in the wrong phase answer 409', async (t) => {
   const { call } = setup(t, { simulator });
   assert.equal((await call('POST /api/voyage/pause')).body.error, 'not_sailing');
   assert.equal((await call('POST /api/voyage/resume')).statusCode, 409);
+});
+
+test('reset with no voyage answers 409', async (t) => {
+  const { call } = setup(t, { simulator: fakeSimulator({ resetVoyage: () => ({ ok: false, error: 'no_voyage' }) }) });
+  const res = await call('POST /api/voyage/reset');
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.error, 'no_voyage');
 });
 
 test('a simulator error answers 500 with its message', async (t) => {

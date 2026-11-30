@@ -71,6 +71,7 @@ class VoyageApp {
         document.getElementById('btnStart').disabled = this.busy || !phase;
         document.getElementById('btnPause').disabled = this.busy || phase !== 'sailing';
         document.getElementById('btnResume').disabled = this.busy || phase !== 'paused';
+        document.getElementById('btnReset').disabled = this.busy || !phase || phase === 'idle';
     }
 
     renderVoyage(voyage) {
@@ -123,6 +124,10 @@ class VoyageApp {
         });
         document.getElementById('btnResume').addEventListener('click', () => {
             this.command(() => Api.resumeVoyage(), 'Voyage resumed.');
+        });
+        document.getElementById('btnReset').addEventListener('click', () => {
+            if (!window.confirm('Put the boat back at the start of this voyage and sail it again?')) return;
+            this.command(() => Api.resetVoyage(), 'Voyage reset to its start.');
         });
     }
 
