@@ -66,3 +66,15 @@ test('a polar file with a short row is rejected', (t) => {
 test('a missing polar file throws for the caller to handle', () => {
   assert.throws(() => initialize({ polarFile: '/does/not/exist.pol' }));
 });
+
+// --- outside the table -------------------------------------------------------
+
+test('below the lightest wind in the table, speed scales down toward zero', () => {
+  // 6 kt row at 90° is 6.4 kt; at 4 kt of wind expect 6.4 × 4/6
+  assert.ok(Math.abs(speedKnots(polars, 4, 90) - 6.4 * 4 / 6) < 1e-3);
+  assert.equal(speedKnots(polars, 0, 90), 0);
+});
+
+test('above the strongest wind in the table, the top row is used', () => {
+  assert.ok(Math.abs(speedKnots(polars, 30, 90) - 9.2) < 1e-3);
+});

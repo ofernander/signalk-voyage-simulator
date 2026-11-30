@@ -118,3 +118,82 @@ test('unreadable polar file logs an error and uses built-in polars', (t) => {
   assert.match(app.calls.error[0], /Failed to load polar file/);
   assert.ok(app.calls.deltas.length === 1);
 });
+
+// --- physics -----------------------------------------------------------------
+
+const rad = (d) => d * Math.PI / 180;
+const deg = (r) => r * 180 / Math.PI;
+const near = (a, b, tol = 1e-9) => Math.abs(a - b) < tol;
+
+function physics(t) {
+  return new VoyageSimulator(fakeApp(tempDir(t)), ROUTE);
+}
+
+test('leeway pushes the boat away from the wind', (t) => {
+  const sim = physics(t);
+  assert.ok(sim.calculateLeeway(rad(40)) < 0, 'wind on starboard should slip to port');
+  assert.ok(sim.calculateLeeway(rad(-40)) > 0, 'wind on port should slip to starboard');
+});
+
+test('current adds to the boat velocity as a vector', (t) => {
+  const sim = physics(t);
+  const still = { currentSpeed: 0, currentDirection: 0 };
+  assert.deepEqual(sim.groundVelocity(3, 0, still), { cog: 0, sog: 3 });
+
+  // 3 m/s north plus 3 m/s current setting east: 45°, 3√2 m/s
+  const cross = sim.groundVelocity(3, 0, { currentSpeed: 3, currentDirection: rad(90) });
+  assert.ok(near(deg(cross.cog), 45));
+  assert.ok(near(cross.sog, 3 * Math.SQRT2));
+
+  // Foul current slows the boat without turning it
+  const foul = sim.groundVelocity(3, 0, { currentSpeed: 1, currentDirection: rad(180) });
+  assert.ok(near(foul.sog, 2) && near(foul.cog, 0));
+});
+
+test('course over ground stays within 0–360° when heading west of north', (t) => {
+  const sim = physics(t);
+  const { cog } = sim.groundVelocity(3, rad(-10), { currentSpeed: 0, currentDirection: 0 });
+  assert.ok(near(deg(cog), 350));
+});
+
+test('a destination off the wind is steered for directly', (t) => {
+  const sim = physics(t);
+  assert.equal(sim.calculateVMGHeading(rad(90), 0, true), rad(90));
+});
+
+test('tack headings stay within 0–360° across north', (t) => {
+  // Wind from 10°, destination due north: starboard tack at 325°
+  const heading = physics(t).calculateVMGHeading(0, rad(10), true);
+  assert.ok(near(deg(heading), 325), `got ${deg(heading)}`);
+});
+
+test('the tack pointing closer to the destination is chosen across north', (t) => {
+  // Wind from 350°, destination 10°: port tack at 35° is 25° off, starboard at 305° is 65° off
+  const heading = physics(t).calculateVMGHeading(rad(10), rad(350), true);
+  assert.ok(near(deg(heading), 35), `got ${deg(heading)}`);
+});
+
+test('high time acceleration still arrives instead of circling the destination', (t) => {
+  const app = fakeApp(tempDir(t));
+  const sim = new VoyageSimulator(app, {
+    ...ROUTE, timeAcceleration: 1000, weatherConditions: { windDirection: 180 }
+  });
+  sim.start();
+  let ticks = 0;
+  while (!sim.state.voyageComplete && ticks < 500) { sim.update(); ticks++; }
+  assert.ok(sim.state.voyageComplete, `not arrived after ${ticks} ticks`);
+  assert.deepEqual(sim.state.position, { latitude: 38.0, longitude: -122.0 });
+  sim.stop();
+});
+
+test('deltas use spec paths for true heading and current', (t) => {
+  const app = fakeApp(tempDir(t));
+  const sim = new VoyageSimulator(app, ROUTE);
+  sim.start();
+  sim.update();
+  sim.stop();
+  const values = Object.fromEntries(app.calls.deltas[0].updates[0].values.map((v) => [v.path, v.value]));
+  assert.ok(Number.isFinite(values['navigation.headingTrue']));
+  assert.equal(values['navigation.headingMagnetic'], undefined);
+  assert.deepEqual(Object.keys(values['environment.current']).sort(), ['drift', 'setTrue']);
+});

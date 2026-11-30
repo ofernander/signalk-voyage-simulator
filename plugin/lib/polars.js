@@ -96,60 +96,30 @@ function getBoatSpeed(polars, tws, twa) {
 }
 
 /**
- * Interpolate boat speed from polar table
+ * Indices either side of x on a sorted axis and the fraction between them.
+ * Outside the axis both indices sit on the nearest end (no extrapolation).
+ */
+function bracket(axis, x) {
+  const last = axis.length - 1;
+  if (x <= axis[0]) return { lo: 0, hi: 0, f: 0 };
+  if (x >= axis[last]) return { lo: last, hi: last, f: 0 };
+  let lo = 0;
+  while (axis[lo + 1] < x) lo++;
+  return { lo, hi: lo + 1, f: (x - axis[lo]) / (axis[lo + 1] - axis[lo]) };
+}
+
+/**
+ * Bilinear interpolation of boat speed (knots) from the polar table. Above
+ * the strongest wind in the table the top row is used; below the lightest,
+ * speed scales down linearly to zero at 0 kt.
  */
 function interpolateSpeed(data, tws, twa) {
-  // Find bounding TWS values
-  let twsLow = 0, twsHigh = 0;
-  for (let i = 0; i < data.tws.length; i++) {
-    if (data.tws[i] <= tws) {
-      twsLow = i;
-    }
-    if (data.tws[i] >= tws && twsHigh === 0) {
-      twsHigh = i;
-      break;
-    }
-  }
-  
-  if (twsHigh === 0) twsHigh = data.tws.length - 1;
+  const w = bracket(data.tws, tws);
+  const a = bracket(data.twa, twa);
+  const rowSpeed = (row) => data.speeds[row][a.lo] * (1 - a.f) + data.speeds[row][a.hi] * a.f;
 
-  // Find bounding TWA values
-  let twaLow = 0, twaHigh = 0;
-  for (let i = 0; i < data.twa.length; i++) {
-    if (data.twa[i] <= twa) {
-      twaLow = i;
-    }
-    if (data.twa[i] >= twa && twaHigh === 0) {
-      twaHigh = i;
-      break;
-    }
-  }
-  
-  if (twaHigh === 0) twaHigh = data.twa.length - 1;
-
-  // Get four corner speeds
-  const s00 = data.speeds[twsLow][twaLow];
-  const s01 = data.speeds[twsLow][twaHigh];
-  const s10 = data.speeds[twsHigh][twaLow];
-  const s11 = data.speeds[twsHigh][twaHigh];
-
-  // Calculate interpolation factors
-  let factorTWS = 0;
-  if (data.tws[twsHigh] !== data.tws[twsLow]) {
-    factorTWS = (tws - data.tws[twsLow]) / (data.tws[twsHigh] - data.tws[twsLow]);
-  }
-
-  let factorTWA = 0;
-  if (data.twa[twaHigh] !== data.twa[twaLow]) {
-    factorTWA = (twa - data.twa[twaLow]) / (data.twa[twaHigh] - data.twa[twaLow]);
-  }
-
-  // Bilinear interpolation
-  const s0 = s00 * (1 - factorTWA) + s01 * factorTWA;
-  const s1 = s10 * (1 - factorTWA) + s11 * factorTWA;
-  const speed = s0 * (1 - factorTWS) + s1 * factorTWS;
-
-  return speed;
+  const speed = rowSpeed(w.lo) * (1 - w.f) + rowSpeed(w.hi) * w.f;
+  return tws < data.tws[0] ? speed * Math.max(0, tws) / data.tws[0] : speed;
 }
 
 module.exports = {

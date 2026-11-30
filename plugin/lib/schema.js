@@ -88,7 +88,7 @@ module.exports = {
           type: 'number',
           title: 'Current Direction (degrees)',
           default: 180,
-          description: 'Ocean current direction (0-360, 0=North)'
+          description: 'Direction the current flows toward (0-360, 0=North)'
         },
         waveHeight: {
           type: 'number',

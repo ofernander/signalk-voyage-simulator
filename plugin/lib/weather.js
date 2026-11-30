@@ -1,7 +1,15 @@
 /**
  * Weather module for synthetic weather generation
- * Handles wind, current, and wave simulation
+ * Handles wind, current, and wave simulation.
+ *
+ * Wind and waves evolve on simulated time (elapsed), so time acceleration
+ * speeds up the weather along with the boat.
  */
+
+const { normalizeAngle, normalizeAngleSigned } = require('./navigation');
+
+const WIND_PERIOD_SECONDS = 300;
+const WAVE_RESPONSE_SECONDS = 100;
 
 /**
  * Initialize weather conditions
@@ -24,7 +32,7 @@ function initialize(config) {
     currentSpeed: cfg.currentSpeed ?? 0.2,
     currentDirection: (cfg.currentDirection ?? 180) * Math.PI / 180,
     waveHeight: cfg.waveHeight ?? 1.0,
-    lastUpdate: Date.now()
+    elapsed: 0
   };
 }
 
@@ -32,9 +40,10 @@ function initialize(config) {
  * Update weather conditions with gradual changes
  */
 function update(weather, timeStep) {
-  // Gradually vary wind speed (oscillates between min and max)
-  const windPeriod = 300; // 5 minute cycle
-  const t = (Date.now() / 1000) / windPeriod;
+  weather.elapsed += timeStep;
+
+  // Wind speed oscillates between min and max over WIND_PERIOD_SECONDS
+  const t = weather.elapsed / WIND_PERIOD_SECONDS;
   const windRange = weather.windSpeedMax - weather.windSpeedMin;
   weather.windSpeed = weather.windSpeedMin + (windRange / 2) * (1 + Math.sin(t * 2 * Math.PI));
 
@@ -46,12 +55,10 @@ function update(weather, timeStep) {
   // Normalize wind direction to 0-2π
   weather.windDirection = normalizeAngle(weather.windDirection);
 
-  // Update wave height based on wind speed
-  // Simplified relationship: higher wind = bigger waves
+  // Waves ease toward a height set by wind speed, independent of tick length
   const targetWaveHeight = weather.windSpeed * 0.15;
-  weather.waveHeight += (targetWaveHeight - weather.waveHeight) * 0.01;
-
-  weather.lastUpdate = Date.now();
+  const response = 1 - Math.exp(-timeStep / WAVE_RESPONSE_SECONDS);
+  weather.waveHeight += (targetWaveHeight - weather.waveHeight) * response;
 }
 
 /**
@@ -66,21 +73,24 @@ function getTrueWindAngle(weather, heading) {
 }
 
 /**
+ * Apparent wind in the boat frame (x to starboard, y to the bow), as the
+ * direction it comes from. The boat moving forward adds a headwind equal to
+ * its speed, so apparent wind = true wind + boatSpeed along the bow.
+ */
+function apparentWindVector(tws, twa, boatSpeed) {
+  return { x: tws * Math.sin(twa), y: tws * Math.cos(twa) + boatSpeed };
+}
+
+/**
  * Calculate apparent wind angle
  * @param {number} tws - True wind speed in m/s
  * @param {number} twa - True wind angle in radians
  * @param {number} boatSpeed - Boat speed in m/s
- * @returns {number} Apparent wind angle in radians
+ * @returns {number} Apparent wind angle in radians, negative to port
  */
 function getApparentWindAngle(tws, twa, boatSpeed) {
-  // Vector calculation
-  const twsX = tws * Math.sin(twa);
-  const twsY = tws * Math.cos(twa);
-  
-  const awsX = twsX;
-  const awsY = twsY - boatSpeed;
-  
-  return Math.atan2(awsX, awsY);
+  const { x, y } = apparentWindVector(tws, twa, boatSpeed);
+  return Math.atan2(x, y);
 }
 
 /**
@@ -91,32 +101,8 @@ function getApparentWindAngle(tws, twa, boatSpeed) {
  * @returns {number} Apparent wind speed in m/s
  */
 function getApparentWindSpeed(tws, twa, boatSpeed) {
-  // Vector calculation
-  const twsX = tws * Math.sin(twa);
-  const twsY = tws * Math.cos(twa);
-  
-  const awsX = twsX;
-  const awsY = twsY - boatSpeed;
-  
-  return Math.sqrt(awsX * awsX + awsY * awsY);
-}
-
-/**
- * Normalize angle to 0 to 2π
- */
-function normalizeAngle(angle) {
-  while (angle < 0) angle += 2 * Math.PI;
-  while (angle >= 2 * Math.PI) angle -= 2 * Math.PI;
-  return angle;
-}
-
-/**
- * Normalize angle to -π to π
- */
-function normalizeAngleSigned(angle) {
-  while (angle < -Math.PI) angle += 2 * Math.PI;
-  while (angle > Math.PI) angle -= 2 * Math.PI;
-  return angle;
+  const { x, y } = apparentWindVector(tws, twa, boatSpeed);
+  return Math.hypot(x, y);
 }
 
 module.exports = {

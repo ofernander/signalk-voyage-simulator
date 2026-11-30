@@ -21,6 +21,7 @@ const STATE_FILE = 'voyage-simulator-state.json';
 const SAVE_EVERY_TICKS = 60;
 const ARRIVAL_RADIUS_METERS = 100;
 const SOURCE_LABEL = 'voyage-simulator';
+const NO_GO_ANGLE = 45 * Math.PI / 180; // closest the boat sails to the wind
 
 /** Fill in defaults for options the simulator reads directly (see schema.js). */
 function resolveOptions(options) {
@@ -163,64 +164,50 @@ class VoyageSimulator {
 
     // Simulated seconds this tick
     const timeStep = this.options.updateInterval * this.options.timeAcceleration;
+    const { position, destination } = this.state;
+    const wx = this.state.weather;
 
-    weather.update(this.state.weather, timeStep);
+    weather.update(wx, timeStep);
 
-    const twa = weather.getTrueWindAngle(this.state.weather, this.state.heading);
-    const tws = this.state.weather.windSpeed;
-
-    this.state.stw = polars.getBoatSpeed(this.state.polars, tws, twa);
-
-    const leeway = this.calculateLeeway(twa);
-    this.state.drift = leeway;
-
-    // Course over ground: heading + leeway + current drift
-    const currentDrift = this.calculateCurrentDrift(this.state.weather, this.state.heading);
-    this.state.cog = this.state.heading + leeway + currentDrift;
-    this.state.sog = this.calculateSOG(this.state.stw, this.state.weather, this.state.heading);
-
-    this.state.position = navigation.calculateNewPosition(
-      this.state.position.latitude,
-      this.state.position.longitude,
-      this.state.cog,
-      this.state.sog * timeStep
+    // Autopilot: steer for the destination, tacking if it is upwind
+    const bearingToDestination = navigation.calculateBearing(
+      position.latitude, position.longitude, destination.latitude, destination.longitude
     );
+    this.state.heading = this.options.routeOptions.targetVMG
+      ? this.calculateVMGHeading(bearingToDestination, wx.windDirection, this.options.routeOptions.autoTack)
+      : bearingToDestination;
 
+    const twa = weather.getTrueWindAngle(wx, this.state.heading);
+    this.state.stw = polars.getBoatSpeed(this.state.polars, wx.windSpeed, twa);
+    this.state.drift = this.calculateLeeway(twa);
+
+    // Over the ground: boat velocity through the water (along heading +
+    // leeway) plus the current vector
+    const ground = this.groundVelocity(this.state.stw, this.state.heading + this.state.drift, wx);
+    this.state.cog = ground.cog;
+    this.state.sog = ground.sog;
+
+    // Arrive if this step reaches the destination, so long steps at high time
+    // acceleration cannot jump past it
+    const step = this.state.sog * timeStep;
     const distanceToDestination = navigation.calculateDistance(
-      this.state.position.latitude,
-      this.state.position.longitude,
-      this.state.destination.latitude,
-      this.state.destination.longitude
+      position.latitude, position.longitude, destination.latitude, destination.longitude
     );
+    const arrived = distanceToDestination - step < ARRIVAL_RADIUS_METERS;
 
-    if (distanceToDestination < ARRIVAL_RADIUS_METERS) {
+    this.state.position = arrived
+      ? { latitude: destination.latitude, longitude: destination.longitude }
+      : navigation.calculateNewPosition(position.latitude, position.longitude, this.state.cog, step);
+
+    this.sendDeltas();
+
+    if (arrived) {
       this.state.voyageComplete = true;
       this.saveState();
       this.stopLoop();
       this.app.setPluginStatus('Voyage complete');
       this.app.debug('Destination reached');
-      return;
     }
-
-    const bearingToDestination = navigation.calculateBearing(
-      this.state.position.latitude,
-      this.state.position.longitude,
-      this.state.destination.latitude,
-      this.state.destination.longitude
-    );
-
-    // Simple autopilot: steer for the destination, tacking if it is upwind
-    if (this.options.routeOptions.targetVMG) {
-      this.state.heading = this.calculateVMGHeading(
-        bearingToDestination,
-        this.state.weather.windDirection,
-        this.options.routeOptions.autoTack
-      );
-    } else {
-      this.state.heading = bearingToDestination;
-    }
-
-    this.sendDeltas();
   }
 
   /**
@@ -269,67 +256,57 @@ class VoyageSimulator {
   }
 
   /**
-   * Calculate leeway based on wind conditions
+   * Leeway angle from true wind angle: more when close-hauled, less when
+   * running. The boat slips away from the wind, so wind on starboard (twa > 0)
+   * gives negative leeway (to port), matching SignalK's negative-to-port angles.
    */
   calculateLeeway(twa) {
     const twaDeg = Math.abs(twa * 180 / Math.PI);
-    let leewaydeg = 0;
+    let leewayDeg;
 
     if (twaDeg < 45) {
-      leewaydeg = 8;
+      leewayDeg = 8;
     } else if (twaDeg < 90) {
-      leewaydeg = 5;
+      leewayDeg = 5;
     } else if (twaDeg < 135) {
-      leewaydeg = 3;
+      leewayDeg = 3;
     } else {
-      leewaydeg = 2;
+      leewayDeg = 2;
     }
 
-    const sign = twa >= 0 ? 1 : -1;
-    return sign * leewaydeg * Math.PI / 180;
+    const awayFromWind = twa >= 0 ? -1 : 1;
+    return awayFromWind * leewayDeg * Math.PI / 180;
   }
 
   /**
-   * Calculate current drift effect on heading
+   * Course and speed over ground: the boat's velocity through the water
+   * plus the current. currentDirection is the set (direction the current
+   * flows toward), as in SignalK environment.current.setTrue.
    */
-  calculateCurrentDrift(weather, heading) {
-    const currentDirection = weather.currentDirection;
-    const currentSpeed = weather.currentSpeed;
-    const angleDiff = currentDirection - heading;
-    return Math.sin(angleDiff) * currentSpeed * 0.1;
+  groundVelocity(stw, waterTrack, wx) {
+    const east = stw * Math.sin(waterTrack) + wx.currentSpeed * Math.sin(wx.currentDirection);
+    const north = stw * Math.cos(waterTrack) + wx.currentSpeed * Math.cos(wx.currentDirection);
+    return {
+      cog: navigation.normalizeAngle(Math.atan2(east, north)),
+      sog: Math.hypot(east, north)
+    };
   }
 
   /**
-   * Calculate speed over ground including current
-   */
-  calculateSOG(stw, weather, heading) {
-    const currentDirection = weather.currentDirection;
-    const currentSpeed = weather.currentSpeed;
-    const angleDiff = currentDirection - heading;
-    const currentComponent = currentSpeed * Math.cos(angleDiff);
-    return Math.max(0, stw + currentComponent);
-  }
-
-  /**
-   * Calculate heading for best VMG
+   * Heading toward the destination. If it lies inside the no-go zone and
+   * autoTack is on, sail close-hauled on whichever tack points closer to it.
    */
   calculateVMGHeading(bearingToDestination, windDirection, autoTack) {
-    const angleToWind = Math.abs(bearingToDestination - windDirection);
-    const normalizedAngle = angleToWind % (2 * Math.PI);
-    const noGoZone = 45 * Math.PI / 180;
-
-    if (normalizedAngle < noGoZone || normalizedAngle > (2 * Math.PI - noGoZone)) {
-      if (autoTack) {
-        const vmgAngle = 45 * Math.PI / 180;
-        const port = windDirection - vmgAngle;
-        const starboard = windDirection + vmgAngle;
-        const portDiff = Math.abs(port - bearingToDestination);
-        const starboardDiff = Math.abs(starboard - bearingToDestination);
-        return portDiff < starboardDiff ? port : starboard;
-      }
+    const offWind = navigation.normalizeAngleSigned(bearingToDestination - windDirection);
+    if (!autoTack || Math.abs(offWind) >= NO_GO_ANGLE) {
+      return bearingToDestination;
     }
 
-    return bearingToDestination;
+    const starboardTack = navigation.normalizeAngle(windDirection - NO_GO_ANGLE);
+    const portTack = navigation.normalizeAngle(windDirection + NO_GO_ANGLE);
+    const offStarboard = Math.abs(navigation.normalizeAngleSigned(starboardTack - bearingToDestination));
+    const offPort = Math.abs(navigation.normalizeAngleSigned(portTack - bearingToDestination));
+    return offStarboard < offPort ? starboardTack : portTack;
   }
 
   /**
@@ -344,15 +321,14 @@ class VoyageSimulator {
       { path: 'navigation.courseOverGroundTrue', value: this.state.cog },
       { path: 'navigation.speedOverGround', value: this.state.sog },
       { path: 'navigation.speedThroughWater', value: stw },
-      { path: 'navigation.headingMagnetic', value: heading },
+      { path: 'navigation.headingTrue', value: heading },
       { path: 'navigation.leewayAngle', value: this.state.drift },
       { path: 'environment.wind.speedTrue', value: wx.windSpeed },
       { path: 'environment.wind.directionTrue', value: wx.windDirection },
       { path: 'environment.wind.angleTrueWater', value: twa },
       { path: 'environment.wind.speedApparent', value: weather.getApparentWindSpeed(wx.windSpeed, twa, stw) },
       { path: 'environment.wind.angleApparent', value: weather.getApparentWindAngle(wx.windSpeed, twa, stw) },
-      { path: 'environment.current.drift', value: wx.currentSpeed },
-      { path: 'environment.current.setTrue', value: wx.currentDirection },
+      { path: 'environment.current', value: { drift: wx.currentSpeed, setTrue: wx.currentDirection } },
       { path: 'environment.water.waves.significantHeight', value: wx.waveHeight },
       { path: 'navigation.destination.latitude', value: destination.latitude },
       { path: 'navigation.destination.longitude', value: destination.longitude }

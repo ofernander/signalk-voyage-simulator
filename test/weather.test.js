@@ -44,3 +44,30 @@ test('angle across north stays within ±180°', () => {
   // heading 350°, wind from 10° is 20° off the starboard bow
   assert.ok(close(getTrueWindAngle({ windDirection: rad(10) }, rad(350)), rad(20)));
 });
+
+// --- apparent wind -----------------------------------------------------------
+
+const { getApparentWindSpeed, getApparentWindAngle, update } = require('../plugin/lib/weather');
+
+test('head to wind, boat speed adds to the true wind', () => {
+  assert.ok(close(getApparentWindSpeed(10, 0, 5), 15));
+});
+
+test('dead downwind, boat speed subtracts from the true wind', () => {
+  assert.ok(close(getApparentWindSpeed(10, Math.PI, 5), 5));
+});
+
+test('apparent wind moves forward of the true wind and keeps its side', () => {
+  const stbd = getApparentWindAngle(10, rad(90), 5);
+  const port = getApparentWindAngle(10, rad(-90), 5);
+  assert.ok(stbd > 0 && stbd < rad(90), `starboard ${stbd}`);
+  assert.ok(close(port, -stbd));
+});
+
+// --- update ------------------------------------------------------------------
+
+test('wind cycle follows simulated time, not the wall clock', () => {
+  const w = initialize({ windSpeedMin: 2, windSpeedMax: 10 });
+  update(w, 75); // a quarter of the 300 s cycle: peak wind
+  assert.ok(close(w.windSpeed, 10), `got ${w.windSpeed}`);
+});

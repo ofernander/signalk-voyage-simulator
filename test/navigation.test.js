@@ -51,3 +51,18 @@ test('new position lands at the requested distance and bearing', () => {
   assert.ok(Math.abs(d - 10000) < 0.01, `distance ${d}`);
   assert.ok(Math.abs(b - 45) < 0.1, `bearing ${b}`);
 });
+
+// --- angle normalization -----------------------------------------------------
+
+const { normalizeAngle, normalizeAngleSigned } = require('../plugin/lib/navigation');
+
+test('normalizeAngle wraps into 0–2π', () => {
+  assert.ok(Math.abs(normalizeAngle(rad(-35)) - rad(325)) < 1e-9);
+  assert.ok(Math.abs(normalizeAngle(rad(395)) - rad(35)) < 1e-9);
+  assert.equal(normalizeAngle(2 * Math.PI), 0);
+});
+
+test('normalizeAngleSigned wraps into ±π', () => {
+  assert.ok(Math.abs(normalizeAngleSigned(rad(350)) - rad(-10)) < 1e-9);
+  assert.ok(Math.abs(normalizeAngleSigned(rad(-190)) - rad(170)) < 1e-9);
+});

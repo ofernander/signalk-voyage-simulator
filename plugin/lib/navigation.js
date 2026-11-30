@@ -84,8 +84,22 @@ function calculateNewPosition(lat, lon, bearing, distance) {
   };
 }
 
+/** Normalize an angle in radians to 0 to 2π. */
+function normalizeAngle(angle) {
+  const full = 2 * Math.PI;
+  return ((angle % full) + full) % full;
+}
+
+/** Normalize an angle in radians to -π to π. */
+function normalizeAngleSigned(angle) {
+  const a = normalizeAngle(angle);
+  return a > Math.PI ? a - 2 * Math.PI : a;
+}
+
 module.exports = {
   calculateBearing,
   calculateDistance,
-  calculateNewPosition
+  calculateNewPosition,
+  normalizeAngle,
+  normalizeAngleSigned
 };
