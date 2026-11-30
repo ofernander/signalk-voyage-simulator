@@ -1,5 +1,7 @@
 const schema = require('./lib/schema');
+const Settings = require('./lib/settings');
 const VoyageSimulator = require('./lib/simulator');
+const { registerRoutes } = require('./lib/routes');
 
 module.exports = function (app) {
   const plugin = {
@@ -10,13 +12,32 @@ module.exports = function (app) {
     schema: schema,
     uiSchema: {},
 
+    settings: null,
     simulator: null,
 
+    // Webapp API under /plugins/signalk-voyage-simulator. Handlers resolve the
+    // live simulator and settings per request, so they keep working across
+    // plugin restarts.
+    registerWithRouter: function (router) {
+      registerRoutes(router, () => (
+        plugin.simulator && plugin.settings ? { simulator: plugin.simulator, settings: plugin.settings } : null
+      ));
+    },
+
     start: function (options) {
+      const config = options || {};
       app.debug('Starting voyage simulator plugin');
 
       try {
-        plugin.simulator = new VoyageSimulator(app, options || {});
+        // Before the webapp, voyage settings lived in the plugin config;
+        // load() copies them across the first time.
+        plugin.settings = new Settings(app);
+        plugin.settings.load(config);
+
+        plugin.simulator = new VoyageSimulator(app, {
+          settings: plugin.settings,
+          polarFile: config.polarFile || (config.boatCharacteristics && config.boatCharacteristics.polarFile)
+        });
         plugin.simulator.start();
       } catch (error) {
         app.setPluginError(`Startup error: ${error.message}`);
@@ -27,11 +48,12 @@ module.exports = function (app) {
     stop: function () {
       app.debug('Stopping voyage simulator plugin');
 
-      // Saves voyage state so the next start resumes where it left off.
+      // Saves the voyage so the next start picks it up.
       if (plugin.simulator) {
         plugin.simulator.stop();
         plugin.simulator = null;
       }
+      plugin.settings = null;
     }
   };
 

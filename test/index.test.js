@@ -2,8 +2,9 @@
  * Plugin shape and lifecycle test.
  *
  * Verifies the module exports a factory returning a valid SignalK plugin
- * object, and that start() publishes deltas and stop() saves resumable state.
- * Uses a throwaway data directory and removes it afterwards.
+ * object, that a pre-webapp plugin config is copied into settings.json, and
+ * that an autoStart voyage publishes deltas and is saved on stop. Uses a
+ * throwaway data directory and removes it afterwards.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,16 +15,22 @@ const createPlugin = require('../plugin/index.js');
 
 /** Minimal fake of the SignalK app object; records status, error and delta calls. */
 function fakeApp(dataDir) {
-  const calls = { status: [], error: [], deltas: [] };
+  const calls = { status: [], error: [], pluginError: [], deltas: [] };
   return {
     calls,
     debug: () => {},
-    error: () => {},
-    setPluginError: (msg) => calls.error.push(msg),
+    error: (msg) => calls.error.push(msg),
+    setPluginError: (msg) => calls.pluginError.push(msg),
     setPluginStatus: (msg) => calls.status.push(msg),
     handleMessage: (id, delta) => calls.deltas.push(delta),
     getDataDirPath: () => dataDir
   };
+}
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voyage-sim-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
 }
 
 test('module exports a factory function', () => {
@@ -38,39 +45,53 @@ test('plugin constructor returns a valid SignalK plugin object', () => {
   assert.equal(typeof plugin.description, 'string');
   assert.equal(typeof plugin.start, 'function');
   assert.equal(typeof plugin.stop, 'function');
-  assert.equal(plugin.schema.type, 'object');
-  assert.equal(typeof plugin.schema.properties, 'object');
+  assert.equal(typeof plugin.registerWithRouter, 'function');
 });
 
-test('an invalid position is reported as a plugin error', () => {
-  const app = fakeApp(os.tmpdir());
-  const plugin = createPlugin(app);
-  plugin.start({ startPosition: 'nowhere', endPosition: '38.0, -122.0' });
-  assert.match(app.calls.error[0], /Start position/);
-  plugin.stop();
+test('plugin config holds only the polar file; voyage settings are in the webapp', () => {
+  const { properties } = createPlugin(fakeApp(os.tmpdir())).schema;
+  assert.deepEqual(Object.keys(properties), ['polarFile']);
 });
 
-test('start publishes deltas and stop saves state for resume', async (t) => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voyage-sim-test-'));
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
-
-  const app = fakeApp(dataDir);
+test('a pre-webapp plugin config is copied into settings.json once', (t) => {
+  const dir = tempDir(t);
+  const app = fakeApp(dir);
   const plugin = createPlugin(app);
   plugin.start({
-    startPosition: '37.8, -122.4',
-    endPosition: '38.0, -122.0',
-    updateInterval: 0.01,
-    timeAcceleration: 1,
-    routeOptions: { autoTack: true, targetVMG: true }
+    startPosition: '10, 20',
+    endPosition: 'nowhere',
+    timeAcceleration: 5,
+    weatherConditions: { windDirection: 90 },
+    routeOptions: { autoTack: false }
   });
-
-  await new Promise((resolve) => setTimeout(resolve, 50));
   plugin.stop();
 
-  assert.deepEqual(app.calls.error, []);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
+  assert.equal(saved.startPosition, '10, 20');
+  assert.equal(saved.endPosition, '38.0, -122.0', 'invalid value falls back to the default');
+  assert.equal(saved.timeAcceleration, 5);
+  assert.equal(saved.windDirection, 90);
+  assert.equal(saved.autoTack, false);
+  assert.match(app.calls.error[0], /endPosition/);
+  assert.deepEqual(app.calls.pluginError, []);
+  assert.match(app.calls.status[0], /^Idle/);
+});
+
+test('an autoStart voyage publishes deltas and is saved on stop', async (t) => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ autoStart: true, updateInterval: 0.1 }));
+
+  const app = fakeApp(dir);
+  const plugin = createPlugin(app);
+  plugin.start({});
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  plugin.stop();
+
+  assert.deepEqual(app.calls.pluginError, []);
   assert.ok(app.calls.deltas.length > 0, 'no deltas published');
   const paths = app.calls.deltas[0].updates[0].values.map((v) => v.path);
   assert.ok(paths.includes('navigation.position'));
-  assert.ok(fs.existsSync(path.join(dataDir, 'voyage-simulator-state.json')), 'state not saved on stop');
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'voyage-simulator-state.json'), 'utf8'));
+  assert.equal(saved.phase, 'sailing');
   assert.equal(app.calls.status.at(-1), 'Stopped');
 });

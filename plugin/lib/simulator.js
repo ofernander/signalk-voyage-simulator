@@ -1,21 +1,32 @@
 /**
- * VoyageSimulator — runs the simulation loop and publishes it to SignalK.
+ * VoyageSimulator — runs voyages and publishes them to SignalK.
+ *
+ * A voyage is in one of four phases:
+ *   idle     no voyage yet
+ *   sailing  the loop is running and deltas are published
+ *   paused   stopped mid-voyage from the webapp; resume continues it
+ *   arrived  reached the destination
+ *
+ * The plugin running and a voyage sailing are separate. Plugin start restores
+ * the saved voyage in the phase it was in, and starts a new voyage only when
+ * autoStart is on and none is under way (idle or arrived).
  *
  * Each tick advances simulated time by updateInterval × timeAcceleration
- * seconds: weather drifts, boat speed comes from the polars, the boat moves
- * along its course over ground, and heading is re-aimed at the destination.
+ * seconds: weather drifts, the autopilot picks a heading, boat speed comes
+ * from the polars, and the boat moves along its course over ground. Settings
+ * are read every tick, so webapp edits to timing, weather and autopilot apply
+ * at once; a voyage's start and destination are fixed when it starts.
  *
- * Progress is saved to STATE_FILE in the plugin data directory every
- * SAVE_EVERY_TICKS ticks and on stop, so a SignalK restart resumes the voyage
- * instead of starting over. Only the voyage itself is saved; weather, polars
- * and timing always come from the current config. Saved state is ignored when
- * the configured start or end position no longer matches it.
+ * The voyage is saved to STATE_FILE in the plugin data directory every
+ * SAVE_EVERY_TICKS ticks, on every phase change and on stop, so a SignalK
+ * restart picks up where it left off.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const polars = require('./polars');
 const navigation = require('./navigation');
 const weather = require('./weather');
+const { parsePosition } = require('./settings');
 
 const STATE_FILE = 'voyage-simulator-state.json';
 const SAVE_EVERY_TICKS = 60;
@@ -24,106 +35,57 @@ const SOURCE_LABEL = 'voyage-simulator';
 const NO_GO_ANGLE = 45 * Math.PI / 180; // closest the boat sails to the wind
 const TACK_MARGIN_ANGLE = 10 * Math.PI / 180; // how far past the wind the destination goes before tacking
 
-/** Fill in defaults for options the simulator reads directly (see schema.js). */
-function resolveOptions(options) {
-  const route = options.routeOptions || {};
-  return {
-    ...options,
-    updateInterval: options.updateInterval > 0 ? options.updateInterval : 1,
-    timeAcceleration: options.timeAcceleration > 0 ? options.timeAcceleration : 1,
-    routeOptions: {
-      autoTack: route.autoTack ?? true,
-      targetVMG: route.targetVMG ?? true
-    }
-  };
-}
-
-/** Parse "lat, lon" into { latitude, longitude }. Throws on anything else. */
-function parsePosition(text, label) {
-  const parts = typeof text === 'string' ? text.split(',').map((s) => Number.parseFloat(s)) : [];
-  const [latitude, longitude] = parts;
-  if (parts.length !== 2 || !(Math.abs(latitude) <= 90) || !(Math.abs(longitude) <= 180)) {
-    throw new Error(`${label} must be "latitude, longitude", got "${text}"`);
-  }
-  return { latitude, longitude };
-}
+const PHASES = ['idle', 'sailing', 'paused', 'arrived'];
+const STATUS = {
+  idle: 'Idle — start a voyage from the webapp',
+  sailing: 'Sailing',
+  paused: 'Paused',
+  arrived: 'Arrived'
+};
 
 function isPosition(p) {
   return Boolean(p) && Number.isFinite(p.latitude) && Number.isFinite(p.longitude);
 }
 
-function samePosition(a, b) {
-  return isPosition(a) && isPosition(b) && a.latitude === b.latitude && a.longitude === b.longitude;
-}
-
 class VoyageSimulator {
-  constructor(app, options) {
+  /**
+   * @param {object} app
+   * @param {{ settings: import('./settings'), polarFile?: string }} deps
+   */
+  constructor(app, { settings, polarFile } = {}) {
     this.app = app;
-    this.options = resolveOptions(options || {});
+    this.settings = settings;
+    this.polarFile = polarFile;
+    this.phase = 'idle';
     this.state = null;
+    this.polars = null;
     this.intervalHandle = null;
+    this.loopMs = null;
     this.tickCount = 0;
     this.statePath = path.join(app.getDataDirPath(), STATE_FILE);
   }
 
-  /**
-   * Resume the saved voyage if it matches the configured route, otherwise
-   * start a new one. Throws on an invalid start or end position.
-   */
+  /** Plugin start: restore the saved voyage, or start one if autoStart is on. */
   start() {
-    this.app.debug(`Starting voyage simulator with options ${JSON.stringify(this.options)}`);
-    this.stopLoop();
-
-    const start = parsePosition(this.options.startPosition, 'Start position');
-    const destination = parsePosition(this.options.endPosition, 'End position');
-
-    if (this.options.resetOnStart) {
-      this.clearState();
-    }
+    this.polars = this.loadPolars();
 
     const saved = this.loadState();
-    const resume = saved &&
-      samePosition(saved.start, start) &&
-      samePosition(saved.destination, destination) &&
-      isPosition(saved.position) &&
-      Number.isFinite(saved.heading);
-
-    this.state = {
-      start,
-      destination,
-      position: resume ? saved.position : { ...start },
-      heading: resume ? saved.heading : navigation.calculateBearing(
-        start.latitude, start.longitude, destination.latitude, destination.longitude
-      ),
-      tack: null,
-      cog: 0,
-      sog: 0,
-      stw: 0,
-      drift: 0,
-      voyageComplete: resume ? Boolean(saved.voyageComplete) : false,
-      weather: weather.initialize(this.options.weatherConditions),
-      polars: this.loadPolars()
-    };
-    this.state.cog = this.state.heading;
-
-    if (saved && !resume) {
-      this.app.debug('Saved voyage does not match the configured route, starting a new voyage');
+    if (saved) {
+      this.phase = saved.phase;
+      this.state = this.buildState(saved);
     }
 
-    if (this.state.voyageComplete) {
-      this.app.setPluginStatus('Voyage complete');
+    if ((this.phase === 'idle' || this.phase === 'arrived') && this.settings.get().autoStart) {
+      this.newVoyage();
       return;
     }
-
-    const intervalMs = this.options.updateInterval * 1000;
-    this.intervalHandle = setInterval(() => this.update(), intervalMs);
-    this.app.debug(`Simulation loop running every ${intervalMs} ms`);
-    this.app.setPluginStatus(resume ? 'Resumed simulated voyage' : 'Simulating voyage');
+    if (this.phase === 'sailing') {
+      this.startLoop();
+    }
+    this.reportStatus();
   }
 
-  /**
-   * Stop the simulation — saves state for resume on next start
-   */
+  /** Plugin stop: save the voyage so the next start picks it up. */
   stop() {
     this.app.debug('Stopping voyage simulator');
     if (this.state) {
@@ -134,6 +96,57 @@ class VoyageSimulator {
     this.app.setPluginStatus('Stopped');
   }
 
+  /** Start a new voyage on the route in the current settings, replacing any other. */
+  newVoyage() {
+    const s = this.settings.get();
+    const start = parsePosition(s.startPosition, 'Start position');
+    const destination = parsePosition(s.endPosition, 'End position');
+    this.state = this.buildState({
+      start,
+      destination,
+      position: { ...start },
+      heading: navigation.calculateBearing(start.latitude, start.longitude, destination.latitude, destination.longitude),
+      elapsed: 0
+    });
+    this.setPhase('sailing');
+    this.app.debug(`New voyage from ${s.startPosition} to ${s.endPosition}`);
+    return { ok: true };
+  }
+
+  pause() {
+    if (this.phase !== 'sailing') return { ok: false, error: 'not_sailing' };
+    this.setPhase('paused');
+    return { ok: true };
+  }
+
+  resume() {
+    if (this.phase !== 'paused') return { ok: false, error: 'not_paused' };
+    this.setPhase('sailing');
+    return { ok: true };
+  }
+
+  /** Change phase: start or stop the loop to match, save, and update the plugin status. */
+  setPhase(phase) {
+    this.phase = phase;
+    if (phase === 'sailing') {
+      this.startLoop();
+    } else {
+      this.stopLoop();
+    }
+    this.saveState();
+    this.reportStatus();
+  }
+
+  reportStatus() {
+    this.app.setPluginStatus(STATUS[this.phase]);
+  }
+
+  startLoop() {
+    this.stopLoop();
+    this.loopMs = this.settings.get().updateInterval * 1000;
+    this.intervalHandle = setInterval(() => this.update(), this.loopMs);
+  }
+
   stopLoop() {
     if (this.intervalHandle) {
       clearInterval(this.intervalHandle);
@@ -141,10 +154,27 @@ class VoyageSimulator {
     }
   }
 
+  /** Runtime state for a voyage, from a new route or a saved voyage. */
+  buildState({ start, destination, position, heading, elapsed }) {
+    return {
+      start,
+      destination,
+      position,
+      heading,
+      tack: null,
+      cog: heading,
+      sog: 0,
+      stw: 0,
+      drift: 0,
+      elapsed,
+      weather: weather.initialize(this.settings.get())
+    };
+  }
+
   /** Built-in polars if no file is configured or the file fails to load. */
   loadPolars() {
     try {
-      return polars.initialize(this.options.boatCharacteristics);
+      return polars.initialize({ polarFile: this.polarFile });
     } catch (error) {
       this.app.error(`Failed to load polar file, using built-in polars: ${error.message}`);
       return polars.initialize();
@@ -152,11 +182,58 @@ class VoyageSimulator {
   }
 
   /**
+   * Snapshot for the webapp, in SignalK units (m/s, radians, meters).
+   * elapsed and timeToGo are simulated seconds; timeToGo assumes the current
+   * speed over ground and is null when stopped.
+   */
+  getState() {
+    const v = this.state;
+    if (!v) return { phase: this.phase, voyage: null };
+
+    const wx = v.weather;
+    const twa = weather.getTrueWindAngle(wx, v.heading);
+    const distanceToGo = navigation.calculateDistance(
+      v.position.latitude, v.position.longitude, v.destination.latitude, v.destination.longitude
+    );
+    return {
+      phase: this.phase,
+      voyage: {
+        start: v.start,
+        destination: v.destination,
+        position: v.position,
+        heading: v.heading,
+        cog: v.cog,
+        sog: v.sog,
+        stw: v.stw,
+        leeway: v.drift,
+        tack: v.tack,
+        elapsed: v.elapsed,
+        distanceToGo,
+        timeToGo: v.sog > 0 && this.phase === 'sailing' ? distanceToGo / v.sog : null
+      },
+      wind: {
+        speedTrue: wx.windSpeed,
+        directionTrue: wx.windDirection,
+        angleTrue: twa,
+        speedApparent: weather.getApparentWindSpeed(wx.windSpeed, twa, v.stw),
+        angleApparent: weather.getApparentWindAngle(wx.windSpeed, twa, v.stw)
+      },
+      current: { drift: wx.currentSpeed, setTrue: wx.currentDirection },
+      waveHeight: wx.waveHeight
+    };
+  }
+
+  /**
    * Advance the simulation one tick and publish the result
    */
   update() {
-    if (!this.state || this.state.voyageComplete) {
+    if (!this.state || this.phase !== 'sailing') {
       return;
+    }
+
+    const s = this.settings.get();
+    if (s.updateInterval * 1000 !== this.loopMs) {
+      this.startLoop();
     }
 
     this.tickCount++;
@@ -165,20 +242,19 @@ class VoyageSimulator {
     }
 
     // Simulated seconds this tick
-    const timeStep = this.options.updateInterval * this.options.timeAcceleration;
+    const timeStep = s.updateInterval * s.timeAcceleration;
     const { position, destination } = this.state;
     const wx = this.state.weather;
 
-    weather.update(wx, timeStep);
+    this.state.elapsed += timeStep;
+    weather.update(wx, s, timeStep);
 
     // Autopilot: steer for the destination, tacking if it is upwind
     const bearingToDestination = navigation.calculateBearing(
       position.latitude, position.longitude, destination.latitude, destination.longitude
     );
-    if (this.options.routeOptions.targetVMG) {
-      const course = this.calculateVMGHeading(
-        bearingToDestination, wx.windDirection, this.options.routeOptions.autoTack, this.state.tack
-      );
+    if (s.targetVMG) {
+      const course = this.calculateVMGHeading(bearingToDestination, wx.windDirection, s.autoTack, this.state.tack);
       this.state.heading = course.heading;
       this.state.tack = course.tack;
     } else {
@@ -186,7 +262,7 @@ class VoyageSimulator {
     }
 
     const twa = weather.getTrueWindAngle(wx, this.state.heading);
-    this.state.stw = polars.getBoatSpeed(this.state.polars, wx.windSpeed, twa);
+    this.state.stw = polars.getBoatSpeed(this.polars, wx.windSpeed, twa);
     this.state.drift = this.calculateLeeway(twa);
 
     // Over the ground: boat velocity through the water (along heading +
@@ -210,11 +286,8 @@ class VoyageSimulator {
     this.sendDeltas();
 
     if (arrived) {
-      this.state.voyageComplete = true;
-      this.saveState();
-      this.stopLoop();
-      this.app.setPluginStatus('Voyage complete');
       this.app.debug('Destination reached');
+      this.setPhase('arrived');
     }
   }
 
@@ -223,13 +296,15 @@ class VoyageSimulator {
    * leave a truncated file.
    */
   saveState() {
+    if (!this.state) return;
     try {
       const toSave = {
+        phase: this.phase,
         start: this.state.start,
         destination: this.state.destination,
         position: this.state.position,
         heading: this.state.heading,
-        voyageComplete: this.state.voyageComplete,
+        elapsed: this.state.elapsed,
         savedAt: Date.now()
       };
       const tmp = `${this.statePath}.tmp`;
@@ -240,27 +315,26 @@ class VoyageSimulator {
     }
   }
 
-  /** Saved voyage, or null if there is none or it cannot be read. */
+  /** Saved voyage, or null if there is none or it is unreadable or incomplete. */
   loadState() {
+    let saved;
     try {
-      if (!fs.existsSync(this.statePath)) return null;
-      const state = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
-      this.app.debug(`Loaded saved voyage from ${new Date(state.savedAt).toISOString()}`);
-      return state;
+      saved = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
     } catch (error) {
-      this.app.error(`Failed to load simulator state: ${error.message}`);
+      if (error.code !== 'ENOENT') {
+        this.app.error(`Failed to load simulator state: ${error.message}`);
+      }
       return null;
     }
-  }
 
-  /** Delete the saved voyage so the next start begins fresh. */
-  clearState() {
-    try {
-      fs.rmSync(this.statePath, { force: true });
-      this.app.debug('Saved voyage cleared');
-    } catch (error) {
-      this.app.error(`Failed to clear simulator state: ${error.message}`);
+    const valid = saved && PHASES.includes(saved.phase) && saved.phase !== 'idle' &&
+      isPosition(saved.start) && isPosition(saved.destination) && isPosition(saved.position) &&
+      Number.isFinite(saved.heading);
+    if (!valid) {
+      this.app.debug('Saved voyage is from an older version or incomplete, ignoring it');
+      return null;
     }
+    return { ...saved, elapsed: Number.isFinite(saved.elapsed) ? saved.elapsed : 0 };
   }
 
   /**

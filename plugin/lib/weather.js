@@ -3,7 +3,9 @@
  * Handles wind, current, and wave simulation.
  *
  * Wind and waves evolve on simulated time (elapsed), so time acceleration
- * speeds up the weather along with the boat.
+ * speeds up the weather along with the boat. Settings (settings.js field
+ * names, degrees and m/s) are passed in on every update, so edits from the
+ * webapp take effect on the next tick. The returned state is in radians.
  */
 
 const { normalizeAngle, normalizeAngleSigned } = require('./navigation');
@@ -11,49 +13,38 @@ const { normalizeAngle, normalizeAngleSigned } = require('./navigation');
 const WIND_PERIOD_SECONDS = 300;
 const WAVE_RESPONSE_SECONDS = 100;
 
-/**
- * Initialize weather conditions
- */
-function initialize(config) {
-  const cfg = config || {};
+const rad = (deg) => deg * Math.PI / 180;
 
-  const windSpeedMin = cfg.windSpeedMin ?? 3;
-  const windSpeedMax = cfg.windSpeedMax ?? 8;
-  const windDirection = cfg.windDirection ?? 270;
-  const windVariation = cfg.windVariation ?? 30;
-
+/** Weather state at the start of a voyage. */
+function initialize(settings) {
   return {
-    windSpeed: (windSpeedMin + windSpeedMax) / 2,
-    windDirection: windDirection * Math.PI / 180, // Convert to radians
-    windSpeedMin,
-    windSpeedMax,
-    windDirectionBase: windDirection * Math.PI / 180,
-    windVariation: windVariation * Math.PI / 180,
-    currentSpeed: cfg.currentSpeed ?? 0.2,
-    currentDirection: (cfg.currentDirection ?? 180) * Math.PI / 180,
-    waveHeight: cfg.waveHeight ?? 1.0,
-    elapsed: 0
+    elapsed: 0,
+    windSpeed: (settings.windSpeedMin + settings.windSpeedMax) / 2,
+    windDirection: rad(settings.windDirection),
+    currentSpeed: settings.currentSpeed,
+    currentDirection: rad(settings.currentDirection),
+    waveHeight: settings.waveHeight
   };
 }
 
-/**
- * Update weather conditions with gradual changes
- */
-function update(weather, timeStep) {
+/** Advance the weather by timeStep simulated seconds under the current settings. */
+function update(weather, settings, timeStep) {
   weather.elapsed += timeStep;
 
   // Wind speed oscillates between min and max over WIND_PERIOD_SECONDS
   const t = weather.elapsed / WIND_PERIOD_SECONDS;
-  const windRange = weather.windSpeedMax - weather.windSpeedMin;
-  weather.windSpeed = weather.windSpeedMin + (windRange / 2) * (1 + Math.sin(t * 2 * Math.PI));
+  const windRange = settings.windSpeedMax - settings.windSpeedMin;
+  weather.windSpeed = settings.windSpeedMin + (windRange / 2) * (1 + Math.sin(t * 2 * Math.PI));
 
-  // Add some random wind direction variation
-  const directionNoise = (Math.random() - 0.5) * weather.windVariation * 0.1;
-  weather.windDirection = weather.windDirectionBase + 
-    Math.sin(t * 2 * Math.PI * 0.5) * weather.windVariation + directionNoise;
+  // Wind direction swings ±windVariation around the base, plus a little noise
+  const variation = rad(settings.windVariation);
+  const directionNoise = (Math.random() - 0.5) * variation * 0.1;
+  weather.windDirection = normalizeAngle(
+    rad(settings.windDirection) + Math.sin(t * 2 * Math.PI * 0.5) * variation + directionNoise
+  );
 
-  // Normalize wind direction to 0-2π
-  weather.windDirection = normalizeAngle(weather.windDirection);
+  weather.currentSpeed = settings.currentSpeed;
+  weather.currentDirection = rad(settings.currentDirection);
 
   // Waves ease toward a height set by wind speed, independent of tick length
   const targetWaveHeight = weather.windSpeed * 0.15;

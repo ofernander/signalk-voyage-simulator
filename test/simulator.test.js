@@ -1,17 +1,24 @@
 /**
- * VoyageSimulator start, resume and option-default tests.
+ * VoyageSimulator tests — voyage phases, resume, live settings and physics.
  *
- * Drives update() by hand instead of waiting on the timer. Each test gets its
- * own throwaway data directory.
+ * Drives update() by hand instead of waiting on the timer, and stops the loop
+ * a phase change starts. Each test gets its own throwaway data directory and a
+ * real Settings store in it.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const Settings = require('../plugin/lib/settings');
 const VoyageSimulator = require('../plugin/lib/simulator');
 
-const ROUTE = { startPosition: '37.8, -122.4', endPosition: '38.0, -122.0' };
+const START = { latitude: 37.8, longitude: -122.4 };
+const DESTINATION = { latitude: 38.0, longitude: -122.0 };
+
+const rad = (d) => d * Math.PI / 180;
+const deg = (r) => r * 180 / Math.PI;
+const near = (a, b, tol = 1e-9) => Math.abs(a - b) < tol;
 
 function fakeApp(dataDir) {
   const calls = { status: [], error: [], deltas: [] };
@@ -31,102 +38,210 @@ function tempDir(t) {
   return dir;
 }
 
-/** Start, advance n ticks, stop. Returns the position reached. */
-function run(app, options, ticks) {
-  const sim = new VoyageSimulator(app, options);
-  sim.start();
-  for (let i = 0; i < ticks; i++) sim.update();
-  const position = { ...sim.state.position };
-  sim.stop();
-  return position;
+/**
+ * A simulator on a fresh or existing data dir, with settings overrides
+ * applied. Its loop timer is stopped after every call so tests stay in control.
+ */
+function makeSim(dir, overrides = {}, { polarFile } = {}) {
+  const app = fakeApp(dir);
+  const settings = new Settings(app);
+  settings.load();
+  const r = settings.update(overrides);
+  assert.ok(r.ok, JSON.stringify(r.errors));
+  const sim = new VoyageSimulator(app, { settings, polarFile });
+  const origStart = sim.startLoop.bind(sim);
+  sim.startLoop = () => { origStart(); sim.stopLoop(); };
+  return { app, settings, sim };
 }
 
-test('invalid start position throws instead of sailing from 0,0', (t) => {
-  const sim = new VoyageSimulator(fakeApp(tempDir(t)), { ...ROUTE, startPosition: 'nowhere' });
-  assert.throws(() => sim.start(), /Start position/);
-  assert.equal(sim.intervalHandle, null);
-});
+/** Tick until arrived or the limit. Returns the tick count. */
+function sail(sim, limit) {
+  let ticks = 0;
+  while (sim.phase === 'sailing' && ticks < limit) { sim.update(); ticks++; }
+  return ticks;
+}
 
-test('missing route and timing options fall back to defaults', (t) => {
-  const app = fakeApp(tempDir(t));
-  const sim = new VoyageSimulator(app, ROUTE);
+// --- phases --------------------------------------------------------------------
+
+test('a fresh plugin start is idle and publishes nothing', (t) => {
+  const { app, sim } = makeSim(tempDir(t));
   sim.start();
   sim.update();
+  assert.equal(sim.phase, 'idle');
+  assert.equal(sim.getState().voyage, null);
+  assert.equal(app.calls.deltas.length, 0);
+  assert.match(app.calls.status.at(-1), /^Idle/);
   sim.stop();
+});
+
+test('autoStart sails a new voyage on plugin start', (t) => {
+  const { sim } = makeSim(tempDir(t), { autoStart: true });
+  sim.start();
+  assert.equal(sim.phase, 'sailing');
+  assert.deepEqual(sim.getState().voyage.position, START);
+  sim.stop();
+});
+
+test('newVoyage sails from the settings start position and publishes deltas', (t) => {
+  const { app, sim } = makeSim(tempDir(t));
+  sim.start();
+  sim.newVoyage();
+  sim.update();
+  assert.equal(sim.phase, 'sailing');
   assert.equal(app.calls.deltas.length, 1);
   const pos = app.calls.deltas[0].updates[0].values[0].value;
   assert.ok(Number.isFinite(pos.latitude) && Number.isFinite(pos.longitude));
-});
-
-test('restart on the same route resumes from the saved position', (t) => {
-  const dir = tempDir(t);
-  const reached = run(fakeApp(dir), ROUTE, 5);
-
-  const app = fakeApp(dir);
-  const sim = new VoyageSimulator(app, ROUTE);
-  sim.start();
-  assert.deepEqual(sim.state.position, reached);
-  assert.equal(app.calls.status.at(-1), 'Resumed simulated voyage');
   sim.stop();
 });
 
-test('changing the destination starts a new voyage', (t) => {
-  const dir = tempDir(t);
-  run(fakeApp(dir), ROUTE, 5);
-
-  const sim = new VoyageSimulator(fakeApp(dir), { ...ROUTE, endPosition: '38.5, -122.0' });
+test('pause stops publishing and resume continues from the same position', (t) => {
+  const { app, sim } = makeSim(tempDir(t));
   sim.start();
-  assert.deepEqual(sim.state.position, { latitude: 37.8, longitude: -122.4 });
-  sim.stop();
-});
+  sim.newVoyage();
+  sail(sim, 3);
+  assert.deepEqual(sim.pause(), { ok: true });
+  const paused = { ...sim.getState().voyage.position };
+  const published = app.calls.deltas.length;
 
-test('resetOnStart starts a new voyage on the same route', (t) => {
-  const dir = tempDir(t);
-  run(fakeApp(dir), ROUTE, 5);
-
-  const sim = new VoyageSimulator(fakeApp(dir), { ...ROUTE, resetOnStart: true });
-  sim.start();
-  assert.deepEqual(sim.state.position, { latitude: 37.8, longitude: -122.4 });
-  sim.stop();
-});
-
-test('a completed voyage stays complete without running the loop', (t) => {
-  const dir = tempDir(t);
-  // Destination ~11 m from start: first tick arrives.
-  const route = { startPosition: '37.8, -122.4', endPosition: '37.8001, -122.4' };
-  const first = fakeApp(dir);
-  const sim = new VoyageSimulator(first, route);
-  sim.start();
   sim.update();
-  assert.equal(sim.state.voyageComplete, true);
-  sim.stop();
+  assert.equal(app.calls.deltas.length, published, 'published while paused');
+  assert.equal(sim.getState().voyage.timeToGo, null);
 
-  const app = fakeApp(dir);
-  const again = new VoyageSimulator(app, route);
-  again.start();
-  assert.equal(again.intervalHandle, null);
-  assert.equal(app.calls.status.at(-1), 'Voyage complete');
-  again.stop();
+  assert.deepEqual(sim.resume(), { ok: true });
+  assert.deepEqual(sim.getState().voyage.position, paused);
+  sim.update();
+  assert.equal(app.calls.deltas.length, published + 1);
+  sim.stop();
+});
+
+test('pause and resume refuse the wrong phase', (t) => {
+  const { sim } = makeSim(tempDir(t));
+  sim.start();
+  assert.deepEqual(sim.pause(), { ok: false, error: 'not_sailing' });
+  assert.deepEqual(sim.resume(), { ok: false, error: 'not_paused' });
+  sim.stop();
+});
+
+// --- resume across plugin restarts ---------------------------------------------
+
+test('a plugin restart resumes a sailing voyage where it was', (t) => {
+  const dir = tempDir(t);
+  const first = makeSim(dir).sim;
+  first.start();
+  first.newVoyage();
+  sail(first, 5);
+  const reached = { ...first.getState().voyage.position };
+  const elapsed = first.getState().voyage.elapsed;
+  first.stop();
+
+  const { app, sim } = makeSim(dir);
+  sim.start();
+  assert.equal(sim.phase, 'sailing');
+  assert.deepEqual(sim.getState().voyage.position, reached);
+  assert.equal(sim.getState().voyage.elapsed, elapsed);
+  assert.equal(app.calls.status.at(-1), 'Sailing');
+  sim.stop();
+});
+
+test('a paused voyage stays paused across a plugin restart', (t) => {
+  const dir = tempDir(t);
+  const first = makeSim(dir).sim;
+  first.start();
+  first.newVoyage();
+  sail(first, 2);
+  first.pause();
+  first.stop();
+
+  const { sim } = makeSim(dir, { autoStart: true });
+  sim.start();
+  assert.equal(sim.phase, 'paused');
+  sim.stop();
+});
+
+test('changing the route in settings does not move the voyage under way', (t) => {
+  const dir = tempDir(t);
+  const { sim, settings } = makeSim(dir);
+  sim.start();
+  sim.newVoyage();
+  settings.update({ endPosition: '38.5, -122.0' });
+  assert.deepEqual(sim.getState().voyage.destination, DESTINATION);
+  sim.newVoyage();
+  assert.deepEqual(sim.getState().voyage.destination, { latitude: 38.5, longitude: -122.0 });
+  sim.stop();
+});
+
+test('an arrived voyage stays arrived; autoStart begins a new one', (t) => {
+  const dir = tempDir(t);
+  // Destination ~11 m from start: the first tick arrives.
+  const route = { startPosition: '37.8, -122.4', endPosition: '37.8001, -122.4' };
+  const first = makeSim(dir, route).sim;
+  first.start();
+  first.newVoyage();
+  first.update();
+  assert.equal(first.phase, 'arrived');
+  first.stop();
+
+  const again = makeSim(dir, route);
+  again.sim.start();
+  assert.equal(again.sim.phase, 'arrived');
+  assert.equal(again.app.calls.status.at(-1), 'Arrived');
+  again.sim.stop();
+
+  const auto = makeSim(dir, { ...route, autoStart: true });
+  auto.sim.start();
+  assert.equal(auto.sim.phase, 'sailing');
+  auto.sim.stop();
+});
+
+test('a state file from an older version is ignored', (t) => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'voyage-simulator-state.json'), JSON.stringify({
+    start: START, destination: DESTINATION, position: START, heading: 0, voyageComplete: false
+  }));
+  const { sim } = makeSim(dir);
+  sim.start();
+  assert.equal(sim.phase, 'idle');
+  sim.stop();
+});
+
+// --- live settings ---------------------------------------------------------------
+
+test('time acceleration changes apply on the next tick', (t) => {
+  const { sim, settings } = makeSim(tempDir(t));
+  sim.start();
+  sim.newVoyage();
+  sim.update();
+  assert.equal(sim.getState().voyage.elapsed, 1);
+  settings.update({ timeAcceleration: 10 });
+  sim.update();
+  assert.equal(sim.getState().voyage.elapsed, 11);
+  sim.stop();
+});
+
+test('current changes apply on the next tick', (t) => {
+  const { sim, settings } = makeSim(tempDir(t));
+  sim.start();
+  sim.newVoyage();
+  settings.update({ currentSpeed: 2, currentDirection: 90 });
+  sim.update();
+  assert.deepEqual(sim.getState().current, { drift: 2, setTrue: rad(90) });
+  sim.stop();
 });
 
 test('unreadable polar file logs an error and uses built-in polars', (t) => {
-  const app = fakeApp(tempDir(t));
-  const sim = new VoyageSimulator(app, { ...ROUTE, boatCharacteristics: { polarFile: '/does/not/exist.pol' } });
+  const { app, sim } = makeSim(tempDir(t), {}, { polarFile: '/does/not/exist.pol' });
   sim.start();
+  sim.newVoyage();
   sim.update();
   sim.stop();
   assert.match(app.calls.error[0], /Failed to load polar file/);
-  assert.ok(app.calls.deltas.length === 1);
+  assert.equal(app.calls.deltas.length, 1);
 });
 
-// --- physics -----------------------------------------------------------------
-
-const rad = (d) => d * Math.PI / 180;
-const deg = (r) => r * 180 / Math.PI;
-const near = (a, b, tol = 1e-9) => Math.abs(a - b) < tol;
+// --- physics -------------------------------------------------------------------
 
 function physics(t) {
-  return new VoyageSimulator(fakeApp(tempDir(t)), ROUTE);
+  return makeSim(tempDir(t)).sim;
 }
 
 test('leeway pushes the boat away from the wind', (t) => {
@@ -189,17 +304,20 @@ test('the boat holds its tack until the destination is well past the wind', (t) 
 });
 
 test('a dead-upwind voyage in steady wind tacks a handful of times, not every tick', (t) => {
-  const sim = new VoyageSimulator(fakeApp(tempDir(t)), {
+  const { sim } = makeSim(tempDir(t), {
     startPosition: '37.8, -122.4',
     endPosition: '37.9, -122.4',
     timeAcceleration: 10,
-    weatherConditions: { windDirection: 0, windVariation: 0, currentSpeed: 0 }
+    windDirection: 0,
+    windVariation: 0,
+    currentSpeed: 0
   });
   sim.start();
+  sim.newVoyage();
   let ticks = 0;
   let tacks = 0;
   let tack = null;
-  while (!sim.state.voyageComplete && ticks < 5000) {
+  while (sim.phase === 'sailing' && ticks < 5000) {
     sim.update();
     ticks++;
     if (tack && sim.state.tack && sim.state.tack !== tack) tacks++;
@@ -210,22 +328,19 @@ test('a dead-upwind voyage in steady wind tacks a handful of times, not every ti
 });
 
 test('high time acceleration still arrives instead of circling the destination', (t) => {
-  const app = fakeApp(tempDir(t));
-  const sim = new VoyageSimulator(app, {
-    ...ROUTE, timeAcceleration: 1000, weatherConditions: { windDirection: 180 }
-  });
+  const { sim } = makeSim(tempDir(t), { timeAcceleration: 1000, windDirection: 180 });
   sim.start();
-  let ticks = 0;
-  while (!sim.state.voyageComplete && ticks < 500) { sim.update(); ticks++; }
-  assert.ok(sim.state.voyageComplete, `not arrived after ${ticks} ticks`);
-  assert.deepEqual(sim.state.position, { latitude: 38.0, longitude: -122.0 });
+  sim.newVoyage();
+  const ticks = sail(sim, 500);
+  assert.equal(sim.phase, 'arrived', `not arrived after ${ticks} ticks`);
+  assert.deepEqual(sim.getState().voyage.position, DESTINATION);
   sim.stop();
 });
 
 test('deltas use spec paths for true heading and current', (t) => {
-  const app = fakeApp(tempDir(t));
-  const sim = new VoyageSimulator(app, ROUTE);
+  const { app, sim } = makeSim(tempDir(t));
   sim.start();
+  sim.newVoyage();
   sim.update();
   sim.stop();
   const values = Object.fromEntries(app.calls.deltas[0].updates[0].values.map((v) => [v.path, v.value]));

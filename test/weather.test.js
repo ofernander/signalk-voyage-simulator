@@ -1,14 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { initialize, getTrueWindAngle } = require('../plugin/lib/weather');
+const { defaults } = require('../plugin/lib/settings');
 
 const rad = (d) => d * Math.PI / 180;
 const close = (a, b) => Math.abs(a - b) < 1e-9;
 
 // --- initialize --------------------------------------------------------------
 
-test('initialize uses schema defaults with no config', () => {
-  const w = initialize();
+test('initialize starts from the settings defaults', () => {
+  const w = initialize(defaults());
+  assert.equal(w.elapsed, 0);
   assert.equal(w.windSpeed, (3 + 8) / 2);
   assert.ok(close(w.windDirection, rad(270)));
   assert.equal(w.currentSpeed, 0.2);
@@ -16,18 +18,10 @@ test('initialize uses schema defaults with no config', () => {
   assert.equal(w.waveHeight, 1.0);
 });
 
-test('initialize converts configured directions to radians', () => {
-  const w = initialize({ windDirection: 90, currentDirection: 45, windVariation: 10 });
+test('initialize converts directions to radians', () => {
+  const w = initialize({ ...defaults(), windDirection: 90, currentDirection: 45 });
   assert.ok(close(w.windDirection, rad(90)));
-  assert.ok(close(w.windDirectionBase, rad(90)));
   assert.ok(close(w.currentDirection, rad(45)));
-  assert.ok(close(w.windVariation, rad(10)));
-});
-
-test('initialize keeps a configured zero instead of the default', () => {
-  const w = initialize({ currentSpeed: 0, windDirection: 0 });
-  assert.equal(w.currentSpeed, 0);
-  assert.equal(w.windDirection, 0);
 });
 
 // --- getTrueWindAngle --------------------------------------------------------
@@ -67,7 +61,8 @@ test('apparent wind moves forward of the true wind and keeps its side', () => {
 // --- update ------------------------------------------------------------------
 
 test('wind cycle follows simulated time, not the wall clock', () => {
-  const w = initialize({ windSpeedMin: 2, windSpeedMax: 10 });
-  update(w, 75); // a quarter of the 300 s cycle: peak wind
+  const settings = { ...defaults(), windSpeedMin: 2, windSpeedMax: 10 };
+  const w = initialize(settings);
+  update(w, settings, 75); // a quarter of the 300 s cycle: peak wind
   assert.ok(close(w.windSpeed, 10), `got ${w.windSpeed}`);
 });
