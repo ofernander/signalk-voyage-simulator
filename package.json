@@ -1,7 +1,7 @@
 {
   "name": "signalk-voyage-simulator",
   "version": "0.1.0",
-  "description": "SignalK plugin that simulates a sailing voyage, publishing position, wind, current and boat data for testing other plugins and apps",
+  "description": "SignalK plugin that simulates navigational and environmental data for testing purposes",
   "main": "plugin/index.js",
   "engines": {
     "node": ">=18.0.0"
