@@ -1,7 +1,9 @@
 # signalk-voyage-simulator
-Test your SignalK plugins and apps without leaving the dock. SignalK-Voyage-Simulator sails a simulated boat from a start position to a destination and publishes its position, speeds, wind, current and waves to SignalK as live data, at real time or up to 1000× faster.
 
-> **For test servers only.** The simulator publishes its position and boat data as your own vessel's. Don't enable it on a SignalK server that is navigating a real boat.
+> ## !!!FOR TESTING ENVIRONMENTS ONLY!!!
+> **This plugin publishes false navigation and environment data that could interfere with marine navigation**
+
+![Screenshot](./assets/screenshots/main.png)
 
 ## Features
 - **Start, Stop and Reset** from a webapp inside the SignalK admin, or full screen. Stop holds the boat where it is and Start carries on from there; Reset moves the boat back to the start position, stopped. A stopped boat is published with zero speed, so charts stop moving it.
