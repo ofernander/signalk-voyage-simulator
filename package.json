@@ -1,6 +1,6 @@
 {
   "name": "signalk-voyage-simulator",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "SignalK plugin that simulates navigational and environmental data for testing purposes",
   "main": "plugin/index.js",
   "engines": {
