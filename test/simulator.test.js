@@ -41,6 +41,7 @@ function tempDir(t) {
 /**
  * A simulator on a fresh or existing data dir, with settings overrides
  * applied. Its loop timer is stopped after every call so tests stay in control.
+ * The simulation is on (the default) unless a test turns it off.
  */
 function makeSim(dir, overrides = {}, { polarFile } = {}) {
   const app = fakeApp(dir);
@@ -69,14 +70,15 @@ function lastValues(app) {
   return Object.fromEntries(delta.updates[0].values.map((v) => [v.path, v.value]));
 }
 
-test('a fresh plugin start is idle and publishes nothing', (t) => {
-  const { app, sim } = makeSim(tempDir(t));
+test('with the simulation off, a fresh plugin start is idle and publishes nothing', (t) => {
+  const { app, sim } = makeSim(tempDir(t), { simulating: false });
   sim.start();
   sim.update();
   assert.equal(sim.phase, 'idle');
   assert.equal(sim.getState().voyage, null);
+  assert.equal(sim.getState().simulating, false);
   assert.equal(app.calls.deltas.length, 0);
-  assert.match(app.calls.status.at(-1), /^Idle/);
+  assert.equal(app.calls.status.at(-1), 'Not simulating');
   sim.stop();
 });
 
@@ -88,18 +90,18 @@ test('autoStart sails a new voyage on plugin start', (t) => {
   sim.stop();
 });
 
-test('start with no voyage sails a new one from the settings route', (t) => {
-  const { app, sim } = makeSim(tempDir(t));
+test('start sails the boat placed at plugin start along the settings route', (t) => {
+  const { sim } = makeSim(tempDir(t));
   sim.start();
   assert.deepEqual(sim.startVoyage(), { ok: true });
   sim.update();
   assert.equal(sim.phase, 'sailing');
-  assert.equal(app.calls.deltas.length, 1);
   assert.deepEqual(sim.getState().voyage.destination, DESTINATION);
+  assert.notDeepEqual(sim.getState().voyage.position, START);
   sim.stop();
 });
 
-test('stop holds the boat, publishes zero speed once, and start carries on from there', (t) => {
+test('stop holds the boat, publishes zero speed at once and at rest, and start carries on from there', (t) => {
   const { app, sim } = makeSim(tempDir(t));
   sim.start();
   sim.startVoyage();
@@ -115,7 +117,9 @@ test('stop holds the boat, publishes zero speed once, and start carries on from 
   const published = app.calls.deltas.length;
 
   sim.update();
-  assert.equal(app.calls.deltas.length, published, 'published while stopped');
+  assert.equal(app.calls.deltas.length, published + 1, 'published at rest');
+  assert.deepEqual(lastValues(app)['navigation.position'], stoppedAt);
+  assert.equal(lastValues(app)['navigation.speedOverGround'], 0);
   assert.equal(sim.getState().voyage.timeToGo, null);
 
   assert.deepEqual(sim.startVoyage(), { ok: true });
@@ -149,11 +153,12 @@ test('reset puts the boat at the settings start position, stopped, and never sai
   assert.deepEqual(voyage.destination, { latitude: 40, longitude: -70 });
   assert.equal(voyage.elapsed, 0);
   assert.equal(lastValues(app)['navigation.speedOverGround'], 0);
-  assert.equal(app.calls.status.at(-1), 'Stopped');
+  assert.equal(app.calls.status.at(-1), 'Simulating, boat stopped');
 
   const published = app.calls.deltas.length;
   sim.update();
-  assert.equal(app.calls.deltas.length, published, 'published after reset');
+  assert.equal(app.calls.deltas.length, published + 1, 'published at rest after reset');
+  assert.deepEqual(lastValues(app)['navigation.position'], { latitude: 37.5, longitude: -122.5 });
 
   sim.startVoyage();
   assert.equal(sim.phase, 'sailing');
@@ -203,6 +208,140 @@ test('changing the route in settings does not move the voyage under way; reset a
   sim.stop();
 });
 
+// --- the simulation switch -------------------------------------------------------
+
+/** Tick n times and return the deltas published by those ticks. */
+function tick(sim, app, n) {
+  const before = app.calls.deltas.length;
+  for (let i = 0; i < n; i++) sim.update();
+  return app.calls.deltas.slice(before);
+}
+
+test('a fresh plugin start puts the boat at the start position and publishes it at rest every tick', (t) => {
+  const { app, sim } = makeSim(tempDir(t));
+  sim.start();
+  assert.equal(sim.getState().simulating, true);
+  assert.equal(sim.phase, 'stopped');
+  assert.deepEqual(sim.getState().voyage.position, START);
+  assert.equal(sim.getState().voyage.elapsed, 0);
+  assert.equal(app.calls.status.at(-1), 'Simulating, boat stopped');
+
+  const deltas = tick(sim, app, 3);
+  assert.equal(deltas.length, 3);
+  for (const delta of deltas) {
+    const values = Object.fromEntries(delta.updates[0].values.map((v) => [v.path, v.value]));
+    assert.deepEqual(values['navigation.position'], START);
+    assert.equal(values['navigation.speedOverGround'], 0);
+    assert.equal(values['navigation.speedThroughWater'], 0);
+  }
+  assert.equal(sim.getState().voyage.elapsed, 0, 'the voyage clock does not run at rest');
+  sim.stop();
+});
+
+test('at rest the weather keeps changing', (t) => {
+  const { sim } = makeSim(tempDir(t), { windSpeedMin: 2, windSpeedMax: 10, timeAcceleration: 50 });
+  sim.start();
+  const before = sim.getState().wind.speedTrue;
+  sim.update();
+  assert.notEqual(sim.getState().wind.speedTrue, before);
+  sim.stop();
+});
+
+test('an arrived boat keeps publishing at the destination', (t) => {
+  const route = { startPosition: '37.8, -122.4', endPosition: '37.8001, -122.4' };
+  const { app, sim } = makeSim(tempDir(t), route);
+  sim.start();
+  sim.startVoyage();
+  sim.update();
+  assert.equal(sim.phase, 'arrived');
+  assert.equal(tick(sim, app, 2).length, 2);
+  assert.deepEqual(lastValues(app)['navigation.position'], { latitude: 37.8001, longitude: -122.4 });
+  sim.stop();
+});
+
+test('stopping the simulation stops a sailing boat with one zero-speed delta, then publishes nothing', (t) => {
+  const { app, sim, settings } = makeSim(tempDir(t));
+  sim.start();
+  sim.startVoyage();
+  sail(sim, 3);
+  const position = { ...sim.getState().voyage.position };
+
+  assert.deepEqual(sim.stopSimulation(), { ok: true });
+  assert.equal(settings.get().simulating, false, 'saved, so a restart stays off');
+  assert.equal(sim.phase, 'stopped');
+  assert.equal(lastValues(app)['navigation.speedOverGround'], 0);
+  assert.deepEqual(lastValues(app)['navigation.position'], position);
+  assert.equal(sim.loopWanted(), false);
+  assert.equal(tick(sim, app, 2).length, 0);
+  assert.equal(app.calls.status.at(-1), 'Not simulating');
+  assert.equal(sim.getState().simulating, false);
+  sim.stop();
+});
+
+test('starting the simulation publishes the boat where it was, or places one if there is none', (t) => {
+  const { app, sim } = makeSim(tempDir(t), { simulating: false });
+  sim.start();
+  assert.equal(sim.phase, 'idle');
+
+  assert.deepEqual(sim.startSimulation(), { ok: true });
+  assert.equal(sim.phase, 'stopped');
+  assert.deepEqual(lastValues(app)['navigation.position'], START);
+  assert.equal(app.calls.status.at(-1), 'Simulating, boat stopped');
+
+  sim.startVoyage();
+  sail(sim, 3);
+  const position = { ...sim.getState().voyage.position };
+  sim.stopSimulation();
+  const published = app.calls.deltas.length;
+  sim.startSimulation();
+  assert.equal(sim.phase, 'stopped', 'the boat does not sail on by itself');
+  assert.equal(app.calls.deltas.length, published + 1, 'published at once');
+  assert.deepEqual(lastValues(app)['navigation.position'], position);
+  assert.equal(tick(sim, app, 2).length, 2);
+  sim.stop();
+});
+
+test('the simulation controls refuse the state it is already in', (t) => {
+  const { sim } = makeSim(tempDir(t));
+  sim.start();
+  assert.deepEqual(sim.startSimulation(), { ok: false, error: 'already_simulating' });
+  sim.stopSimulation();
+  assert.deepEqual(sim.stopSimulation(), { ok: false, error: 'not_simulating' });
+  sim.stop();
+});
+
+test('the boat controls are refused while the simulation is off', (t) => {
+  const { app, sim } = makeSim(tempDir(t), { simulating: false });
+  sim.start();
+  for (const control of ['startVoyage', 'stopVoyage', 'resetVoyage']) {
+    assert.deepEqual(sim[control](), { ok: false, error: 'not_simulating' }, control);
+  }
+  assert.equal(sim.phase, 'idle');
+  assert.equal(app.calls.deltas.length, 0);
+  sim.stop();
+});
+
+test('autoStart only sails while the simulation is on', (t) => {
+  const { app, sim } = makeSim(tempDir(t), { autoStart: true, simulating: false });
+  sim.start();
+  assert.equal(sim.phase, 'idle');
+  assert.equal(app.calls.deltas.length, 0);
+  sim.stop();
+});
+
+test('with the simulation off, a voyage that was sailing comes back stopped and silent, even with autoStart', (t) => {
+  const dir = tempDir(t);
+  const before = sailThenStop(dir);
+
+  const { app, sim } = makeSim(dir, { autoStart: true, simulating: false });
+  sim.start();
+  assert.equal(sim.phase, 'stopped');
+  assert.deepEqual(sim.getState().voyage.position, before.position);
+  assert.equal(app.calls.deltas.length, 0);
+  assert.equal(tick(sim, app, 2).length, 0);
+  sim.stop();
+});
+
 // --- plugin restarts -------------------------------------------------------------
 
 /** Sail a voyage a few ticks in dir and stop the plugin mid-voyage. */
@@ -235,11 +374,12 @@ test('without autoStart, a voyage that was sailing comes back stopped', (t) => {
   assert.equal(sim.intervalHandle, null);
   assert.deepEqual(sim.getState().voyage.position, before.position);
   assert.equal(sim.getState().voyage.elapsed, before.elapsed);
-  assert.equal(app.calls.status.at(-1), 'Stopped');
+  assert.equal(app.calls.status.at(-1), 'Simulating, boat stopped');
   assert.equal(app.calls.deltas.length, 1, 'one zero-speed delta at the restored position');
   assert.equal(lastValues(app)['navigation.speedOverGround'], 0);
   sim.update();
-  assert.equal(app.calls.deltas.length, 1);
+  assert.equal(app.calls.deltas.length, 2, 'then published at rest');
+  assert.deepEqual(lastValues(app)['navigation.position'], before.position);
   sim.stop();
 
   // Saved as stopped, so a second restart does not sail it either
@@ -258,7 +398,7 @@ test('with autoStart, a voyage that was sailing carries on where it was', (t) =>
   assert.equal(sim.phase, 'sailing');
   assert.deepEqual(sim.getState().voyage.position, before.position);
   assert.equal(sim.getState().voyage.elapsed, before.elapsed);
-  assert.equal(app.calls.status.at(-1), 'Sailing');
+  assert.equal(app.calls.status.at(-1), 'Simulating, boat sailing');
   sim.stop();
 });
 
@@ -303,7 +443,7 @@ test('an arrived voyage stays arrived; autoStart begins a new one', (t) => {
   const again = makeSim(dir, route);
   again.sim.start();
   assert.equal(again.sim.phase, 'arrived');
-  assert.equal(again.app.calls.status.at(-1), 'Arrived');
+  assert.equal(again.app.calls.status.at(-1), 'Simulating, boat arrived');
   again.sim.stop();
 
   const auto = makeSim(dir, { ...route, autoStart: true });
@@ -317,7 +457,7 @@ test('a state file from an older version is ignored', (t) => {
   fs.writeFileSync(path.join(dir, 'voyage-simulator-state.json'), JSON.stringify({
     start: START, destination: DESTINATION, position: START, heading: 0, voyageComplete: false
   }));
-  const { sim } = makeSim(dir);
+  const { sim } = makeSim(dir, { simulating: false });
   sim.start();
   assert.equal(sim.phase, 'idle');
   sim.stop();
@@ -352,7 +492,7 @@ test('unreadable polar file logs an error and uses built-in polars', (t) => {
   sim.start();
   sim.startVoyage();
   sim.update();
-  assert.equal(app.calls.deltas.length, 1);
+  assert.notDeepEqual(sim.getState().voyage.position, START, 'sails on built-in polars');
   sim.stop();
   assert.match(app.calls.error[0], /Failed to load polar file/);
 });
@@ -495,11 +635,9 @@ function withCourseApi(dir, overrides = {}, { fail = false } = {}) {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test('a new voyage sets its destination in the Course API with the arrival radius', async (t) => {
+test('placing the boat sets its destination in the Course API with the arrival radius', async (t) => {
   const { sim, destinations } = withCourseApi(tempDir(t));
   sim.start();
-  assert.deepEqual(destinations, [], 'idle start sets nothing');
-  sim.startVoyage();
   assert.deepEqual(destinations, [{ position: DESTINATION, arrivalCircle: 100 }]);
   sim.stop();
 });

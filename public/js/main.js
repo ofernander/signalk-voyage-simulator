@@ -1,9 +1,11 @@
 /**
  * SignalK Voyage Simulator - Main Application
  *
- * Polls GET /api/state every POLL_MS and renders the voyage, conditions and
- * settings. Buttons call the voyage routes. Two forms edit settings: the route
- * form on the Voyage tab (saved when Start new voyage is pressed) and the
+ * Polls GET /api/state every POLL_MS and renders the simulation status, the
+ * voyage, conditions and settings. The Simulation button turns publishing on
+ * or off; the boat buttons (Sail, Stop, Reset) call the voyage routes and are
+ * disabled while the simulation is off. Two forms edit settings: the route
+ * form on the Voyage tab (saved when Sail or Reset is pressed) and the
  * Settings tab. Both send only the fields that changed, and while a form has
  * unsaved edits, polling does not overwrite it.
  */
@@ -59,8 +61,8 @@ class VoyageApp {
     }
 
     render() {
-        const { phase, voyage } = this.state;
-        UI.updateStatus(phase);
+        const { simulating, voyage } = this.state;
+        UI.updateStatus(simulating ? 'simulating' : 'not-simulating');
         this.renderControls();
         this.renderVoyage(voyage);
         this.renderConditions(voyage ? this.state : null);
@@ -72,17 +74,35 @@ class VoyageApp {
     }
 
     renderControls() {
-        const phase = this.state ? this.state.phase : null;
-        document.getElementById('btnStart').disabled = this.busy || !phase || phase === 'sailing';
-        document.getElementById('btnStop').disabled = this.busy || phase !== 'sailing';
-        document.getElementById('btnReset').disabled = this.busy || !phase;
+        const known = Boolean(this.state);
+        const simulating = known && this.state.simulating;
+        const phase = known ? this.state.phase : null;
+
+        const toggle = document.getElementById('btnSimulation');
+        toggle.disabled = this.busy || !known;
+        toggle.textContent = simulating ? 'Stop simulation' : 'Start simulation';
+        toggle.className = `btn ${simulating ? 'btn-secondary' : 'btn-primary'}`;
+        UI.setText('simulationSummary', !known
+            ? 'Waiting for the plugin.'
+            : simulating
+                ? 'Publishing the boat and conditions to SignalK every update interval.'
+                : 'Nothing is published. Start the simulation to send data to SignalK.');
+
+        document.getElementById('btnStart').disabled = this.busy || !simulating || phase === 'sailing';
+        document.getElementById('btnStop').disabled = this.busy || !simulating || phase !== 'sailing';
+        document.getElementById('btnReset').disabled = this.busy || !simulating;
+        UI.setText('boatPhase', !known
+            ? ''
+            : simulating
+                ? `Boat: ${UI.BOAT_PHASE[phase]}`
+                : 'Start the simulation to use the boat controls.');
     }
 
     renderVoyage(voyage) {
         UI.toggle('boatEmpty', !voyage);
         UI.toggle('boatGrid', Boolean(voyage));
         if (!voyage) {
-            UI.setText('routeSummary', 'No voyage yet. Enter the route above, then press Start.');
+            UI.setText('routeSummary', 'No voyage yet. Start the simulation to put the boat at the start position.');
             return;
         }
 
@@ -118,7 +138,15 @@ class VoyageApp {
     // --- voyage controls -------------------------------------------------------
 
     setupControls() {
-        // Start and Reset save the route boxes first: Start uses them when it
+        document.getElementById('btnSimulation').addEventListener('click', () => {
+            if (this.state && this.state.simulating) {
+                this.command(() => Api.stopSimulation(), 'Simulation stopped. Nothing is published.', 'simulationMessage');
+            } else {
+                this.command(() => Api.startSimulation(), 'Simulation started.', 'simulationMessage');
+            }
+        });
+
+        // Sail and Reset save the route boxes first: Sail uses them when it
         // begins a new voyage, Reset always moves the boat to their start.
         document.getElementById('btnStart').addEventListener('click', () => {
             const carryOn = this.state && this.state.phase === 'stopped';
@@ -131,7 +159,7 @@ class VoyageApp {
             const voyage = this.state && this.state.voyage;
             const underWay = voyage && this.state.phase !== 'arrived' && voyage.elapsed > 0;
             if (underWay && !window.confirm('Move the boat back to the start position? Progress on this voyage is lost.')) return;
-            this.command(() => this.withRouteSaved(() => Api.resetVoyage()), 'Boat moved to the start position. Press Start to sail.');
+            this.command(() => this.withRouteSaved(() => Api.resetVoyage()), 'Boat moved to the start position. Press Sail to set off.');
         });
     }
 
@@ -141,12 +169,12 @@ class VoyageApp {
         return saved.ok ? call() : saved;
     }
 
-    async command(call, successText) {
+    async command(call, successText, messageId = 'controlMessage') {
         this.busy = true;
         this.renderControls();
         const r = await call();
         this.busy = false;
-        UI.showMessage('controlMessage', r.ok ? successText : Api.errorMessage(r), r.ok ? 'success' : 'error');
+        UI.showMessage(messageId, r.ok ? successText : Api.errorMessage(r), r.ok ? 'success' : 'error');
         if (r.data.state) {
             this.state = r.data.state;
             this.render();

@@ -74,7 +74,7 @@ test('a pre-webapp plugin config is copied into settings.json once', (t) => {
   assert.equal(saved.autoTack, false);
   assert.match(app.calls.error[0], /endPosition/);
   assert.deepEqual(app.calls.pluginError, []);
-  assert.match(app.calls.status[0], /^Idle/);
+  assert.equal(app.calls.status[0], 'Simulating, boat stopped', 'the simulation is on by default');
 });
 
 test('an autoStart voyage publishes deltas and is saved on stop', async (t) => {

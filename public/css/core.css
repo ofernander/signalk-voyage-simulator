@@ -76,21 +76,13 @@ body {
     background-color: var(--text-secondary);
 }
 
-/* One class per voyage phase, plus offline when the plugin can't be reached */
-.status-dot.sailing {
+/* Simulation on or off, plus offline when the plugin can't be reached */
+.status-dot.simulating {
     background-color: var(--success-color);
     animation: pulse 2s infinite;
 }
 
-.status-dot.stopped {
-    background-color: var(--warning-color);
-}
-
-.status-dot.arrived {
-    background-color: var(--primary-color);
-}
-
-.status-dot.idle {
+.status-dot.not-simulating {
     background-color: var(--secondary-color);
 }
 

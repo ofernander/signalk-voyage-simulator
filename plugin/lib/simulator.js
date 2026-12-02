@@ -1,26 +1,35 @@
 /**
  * VoyageSimulator — runs voyages and publishes them to SignalK.
  *
- * A voyage is in one of four phases:
- *   idle     no voyage yet
- *   sailing  the loop is running and deltas are published
+ * Two layers of control:
+ *
+ * The simulation (the simulating setting, saved, on by default) decides
+ * whether anything is published. While it is on there is always a boat:
+ * with no voyage yet, one is put at the settings start position, stopped.
+ * The boat is published every tick, sailing or at rest (same position and
+ * heading, zero speed, weather still changing). While it is off nothing is
+ * published and the boat controls are refused. Turning it off stops a
+ * sailing boat first.
+ *
+ * The boat, while the simulation is on, is in one of four phases:
+ *   idle     no voyage yet (only seen while the simulation is off)
+ *   sailing  the boat moves toward the destination
  *   stopped  the boat is held where it is; start carries on from there
  *   arrived  reached the destination
- *
- * The webapp has three controls:
+ * with three controls:
  *   start  sails: carries on a stopped voyage, or begins a new one on the
  *          settings route when there is none (idle or arrived)
  *   stop   holds the boat where it is
  *   reset  puts the boat at the settings start position, stopped, with the
  *          clock at zero; it never sails on its own
  *
- * Whenever the boat stops (stop, arrival, plugin stop, or a stopped voyage
- * restored on plugin start) one delta with zero speed is published, so apps
- * that dead-reckon from the last speed stop moving the boat.
+ * Whenever the boat stops one delta with zero speed is published at once, so
+ * apps that dead-reckon from the last speed stop moving the boat.
  *
  * The plugin running and a voyage sailing are separate. Plugin start restores
  * the saved voyage; a voyage that was sailing comes back stopped unless
- * autoStart is on. autoStart also starts a new voyage when none is under way.
+ * autoStart is on and the simulation is on. autoStart also starts a new
+ * voyage when none is under way.
  *
  * Each tick advances simulated time by updateInterval × timeAcceleration
  * seconds: weather drifts, the autopilot picks a heading, boat speed comes
@@ -53,11 +62,11 @@ const TACK_MARGIN_ANGLE = 10 * Math.PI / 180; // how far past the wind the desti
 
 const PHASES = ['idle', 'sailing', 'stopped', 'arrived'];
 const LEGACY_PHASES = { paused: 'stopped' }; // saved by earlier builds
-const STATUS = {
-  idle: 'Idle — start a voyage from the webapp',
-  sailing: 'Sailing',
-  stopped: 'Stopped',
-  arrived: 'Arrived'
+const BOAT_STATUS = {
+  idle: 'no voyage',
+  sailing: 'boat sailing',
+  stopped: 'boat stopped',
+  arrived: 'boat arrived'
 };
 
 function isPosition(p) {
@@ -86,13 +95,14 @@ class VoyageSimulator {
 
   /**
    * Plugin start: restore the saved voyage. Only autoStart makes the boat sail
-   * on its own: it carries on a voyage that was sailing, or starts a new one
-   * when none is under way. Without it, a voyage that was sailing comes back
-   * stopped, so a SignalK restart never puts the boat under way unasked.
+   * on its own, and only while the simulation is on: it carries on a voyage
+   * that was sailing, or starts a new one when none is under way. Otherwise a
+   * voyage that was sailing comes back stopped, so a SignalK restart never
+   * puts the boat under way unasked.
    */
   start() {
     this.polars = this.loadPolars();
-    const { autoStart } = this.settings.get();
+    const { autoStart, simulating } = this.settings.get();
 
     const saved = this.loadState();
     if (saved) {
@@ -100,23 +110,67 @@ class VoyageSimulator {
       this.state = this.buildState(saved);
     }
 
-    if ((this.phase === 'idle' || this.phase === 'arrived') && autoStart) {
-      this.newVoyage('sailing');
-      return;
-    }
-    if (this.phase === 'sailing' && !autoStart) {
+    if (this.phase === 'sailing' && !(autoStart && simulating)) {
       this.phase = 'stopped';
       this.saveState();
     }
-    if (this.phase === 'sailing' || this.phase === 'stopped') {
-      this.setCourseDestination();
+    if (simulating) {
+      if ((this.phase === 'idle' || this.phase === 'arrived') && autoStart) {
+        this.newVoyage('sailing');
+        return;
+      }
+      if (this.placeBoatIfIdle()) return;
+      if (this.phase === 'sailing' || this.phase === 'stopped') {
+        this.setCourseDestination();
+      }
+      if (this.phase !== 'sailing') {
+        this.publishStopped();
+      }
     }
-    if (this.phase === 'sailing') {
-      this.startLoop();
-    } else if (this.state) {
-      this.publishStopped();
-    }
+    this.syncLoop();
     this.reportStatus();
+  }
+
+  isSimulating() {
+    return this.settings.get().simulating;
+  }
+
+  /**
+   * Simulation on: publish the boat where it is, or put one at the settings
+   * start position if there is no voyage yet.
+   */
+  startSimulation() {
+    if (this.isSimulating()) return { ok: false, error: 'already_simulating' };
+    this.settings.update({ simulating: true });
+    if (!this.placeBoatIfIdle()) {
+      this.publishStopped();
+      this.syncLoop();
+      this.reportStatus();
+    }
+    return { ok: true };
+  }
+
+  /** Simulation off: stop a sailing boat (one zero-speed delta), then publish nothing. */
+  stopSimulation() {
+    if (!this.isSimulating()) return { ok: false, error: 'not_simulating' };
+    this.settings.update({ simulating: false });
+    if (this.phase === 'sailing') {
+      this.setPhase('stopped');
+    } else {
+      this.syncLoop();
+      this.reportStatus();
+    }
+    return { ok: true };
+  }
+
+  /**
+   * While simulating with no voyage, put the boat at the settings start
+   * position, stopped, as reset does. Returns true if it did.
+   */
+  placeBoatIfIdle() {
+    if (this.phase !== 'idle' || !this.isSimulating()) return false;
+    this.newVoyage('stopped');
+    return true;
   }
 
   /** Plugin stop: hold the boat and save the voyage so the next start picks it up. */
@@ -138,6 +192,7 @@ class VoyageSimulator {
    * settings route when there is none.
    */
   startVoyage() {
+    if (!this.isSimulating()) return { ok: false, error: 'not_simulating' };
     if (this.phase === 'sailing') return { ok: false, error: 'already_sailing' };
     if (this.phase === 'stopped') {
       this.setPhase('sailing');
@@ -149,6 +204,7 @@ class VoyageSimulator {
 
   /** Stop control: hold the boat where it is. */
   stopVoyage() {
+    if (!this.isSimulating()) return { ok: false, error: 'not_simulating' };
     if (this.phase !== 'sailing') return { ok: false, error: 'not_sailing' };
     this.setPhase('stopped');
     return { ok: true };
@@ -159,6 +215,7 @@ class VoyageSimulator {
    * stopped, with the clock at zero. Start then sails it.
    */
   resetVoyage() {
+    if (!this.isSimulating()) return { ok: false, error: 'not_simulating' };
     this.newVoyage('stopped');
     this.app.debug('Voyage reset to its start');
     return { ok: true };
@@ -204,19 +261,29 @@ class VoyageSimulator {
   }
 
   /**
-   * Change phase: start or stop the loop to match, publish a zero-speed delta
-   * when the boat stops, save, and update the plugin status.
+   * Change phase: publish a zero-speed delta when the boat stops, start or
+   * stop the loop to match, save, and update the plugin status.
    */
   setPhase(phase) {
     this.phase = phase;
-    if (phase === 'sailing') {
-      this.startLoop();
-    } else {
-      this.stopLoop();
-      if (phase === 'stopped' || phase === 'arrived') this.publishStopped();
-    }
+    if (phase === 'stopped' || phase === 'arrived') this.publishStopped();
+    this.syncLoop();
     this.saveState();
     this.reportStatus();
+  }
+
+  /** The loop runs whenever the simulation is on and there is a boat. */
+  loopWanted() {
+    return Boolean(this.state) && this.phase !== 'idle' && this.isSimulating();
+  }
+
+  /** Start or stop the loop to match loopWanted(). A running loop is left alone. */
+  syncLoop() {
+    if (!this.loopWanted()) {
+      this.stopLoop();
+    } else if (!this.intervalHandle) {
+      this.startLoop();
+    }
   }
 
   /** Publish the boat at rest where it is: zero speed and leeway, same position and heading. */
@@ -228,7 +295,7 @@ class VoyageSimulator {
   }
 
   reportStatus() {
-    this.app.setPluginStatus(STATUS[this.phase]);
+    this.app.setPluginStatus(this.isSimulating() ? `Simulating, ${BOAT_STATUS[this.phase]}` : 'Not simulating');
   }
 
   startLoop() {
@@ -278,7 +345,8 @@ class VoyageSimulator {
    */
   getState() {
     const v = this.state;
-    if (!v) return { phase: this.phase, voyage: null };
+    const simulating = this.isSimulating();
+    if (!v) return { simulating, phase: this.phase, voyage: null };
 
     const wx = v.weather;
     const twa = weather.getTrueWindAngle(wx, v.heading);
@@ -286,6 +354,7 @@ class VoyageSimulator {
       v.position.latitude, v.position.longitude, v.destination.latitude, v.destination.longitude
     );
     return {
+      simulating,
       phase: this.phase,
       voyage: {
         start: v.start,
@@ -314,10 +383,12 @@ class VoyageSimulator {
   }
 
   /**
-   * Advance the simulation one tick and publish the result
+   * One tick: sail while sailing, otherwise publish the boat at rest. Stops
+   * the loop if the simulation was turned off.
    */
   update() {
-    if (!this.state || this.phase !== 'sailing') {
+    if (!this.loopWanted()) {
+      this.stopLoop();
       return;
     }
 
@@ -326,6 +397,21 @@ class VoyageSimulator {
       this.startLoop();
     }
 
+    if (this.phase === 'sailing') {
+      this.sailTick(s);
+    } else {
+      this.restTick(s);
+    }
+  }
+
+  /** At rest: the weather moves on, the boat stays put at zero speed. */
+  restTick(s) {
+    weather.update(this.state.weather, s, s.updateInterval * s.timeAcceleration);
+    this.publishStopped();
+  }
+
+  /** Advance the voyage one tick and publish the result. */
+  sailTick(s) {
     this.tickCount++;
     if (this.tickCount % SAVE_EVERY_TICKS === 0) {
       this.saveState();

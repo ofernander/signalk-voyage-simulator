@@ -41,6 +41,8 @@ function fakeSimulator(over = {}) {
     startVoyage: () => { calls.push('start'); return { ok: true }; },
     stopVoyage: () => { calls.push('stop'); return { ok: true }; },
     resetVoyage: () => { calls.push('reset'); return { ok: true }; },
+    startSimulation: () => { calls.push('simulation start'); return { ok: true }; },
+    stopSimulation: () => { calls.push('simulation stop'); return { ok: true }; },
     ...over
   };
 }
@@ -62,9 +64,11 @@ function setup(t, { running = true, simulator = fakeSimulator(), withAccess = tr
 
 // --- access levels -------------------------------------------------------------
 
-test('access levels: state readonly, voyage controls readwrite, settings admin', (t) => {
+test('access levels: state readonly, simulation and voyage controls readwrite, settings admin', (t) => {
   const { routes } = setup(t);
   assert.equal(routes['GET /api/state'].level, 'readonly');
+  assert.equal(routes['POST /api/simulation/start'].level, 'readwrite');
+  assert.equal(routes['POST /api/simulation/stop'].level, 'readwrite');
   assert.equal(routes['POST /api/voyage/start'].level, 'readwrite');
   assert.equal(routes['POST /api/voyage/reset'].level, 'readwrite');
   assert.equal(routes['POST /api/voyage/stop'].level, 'readwrite');
@@ -107,6 +111,25 @@ test('voyage controls call the simulator', async (t) => {
   assert.deepEqual(simulator.calls, ['start', 'stop', 'reset']);
 });
 
+test('simulation controls call the simulator', async (t) => {
+  const { call, simulator } = setup(t);
+  for (const action of ['start', 'stop']) {
+    const res = await call(`POST /api/simulation/${action}`);
+    assert.equal(res.statusCode, 200, action);
+    assert.equal(res.body.ok, true);
+  }
+  assert.deepEqual(simulator.calls, ['simulation start', 'simulation stop']);
+});
+
+test('voyage controls while the simulation is off answer 409 with a message', async (t) => {
+  const simulator = fakeSimulator({ resetVoyage: () => ({ ok: false, error: 'not_simulating' }) });
+  const { call } = setup(t, { simulator });
+  const res = await call('POST /api/voyage/reset');
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.error, 'not_simulating');
+  assert.match(res.body.message, /Start the simulation first/);
+});
+
 test('start and stop in the wrong phase answer 409', async (t) => {
   const simulator = fakeSimulator({
     startVoyage: () => ({ ok: false, error: 'already_sailing' }),
@@ -137,6 +160,15 @@ test('settings updates are validated and saved', async (t) => {
   const bad = await call('PUT /api/settings', { startPosition: 'nowhere' });
   assert.equal(bad.statusCode, 400);
   assert.equal(bad.body.error, 'invalid_settings');
+});
+
+test('the settings route refuses simulating; the simulation controls change it', async (t) => {
+  const { call, settings } = setup(t);
+  const res = await call('PUT /api/settings', { simulating: false, timeAcceleration: 5 });
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.errors[0], /simulation controls/);
+  assert.equal(settings.get().simulating, true);
+  assert.equal(settings.get().timeAcceleration, 1, 'nothing in the request is saved');
 });
 
 // --- readJson ------------------------------------------------------------------

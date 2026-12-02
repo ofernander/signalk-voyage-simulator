@@ -33,54 +33,57 @@
                 <div class="main-content">
                     <div class="card">
                         <div class="card-header">
-                            <h2>Route</h2>
-                            <div class="card-subtitle">Paste positions as "latitude, longitude" in decimal degrees. Reset moves the boat to this start position; Start sails it.</div>
-                        </div>
-                        <div class="card-body">
-                            <form id="routeForm" novalidate>
-                                <div class="form-row">
-                                    <div class="form-group">
-                                        <label for="startPosition">Start position</label>
-                                        <input id="startPosition" name="startPosition" type="text" class="form-control" placeholder="37.8, -122.4" autocomplete="off">
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="endPosition">Destination</label>
-                                        <input id="endPosition" name="endPosition" type="text" class="form-control" placeholder="38.0, -122.0" autocomplete="off">
-                                    </div>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-header">
-                            <h2>Controls</h2>
-                            <div id="routeSummary" class="card-subtitle">No voyage yet</div>
+                            <h2>Simulation</h2>
+                            <div id="simulationSummary" class="card-subtitle">Connecting...</div>
                         </div>
                         <div class="card-body">
                             <div class="button-group">
-                                <button id="btnStart" type="button" class="btn btn-primary">Start</button>
-                                <button id="btnStop" type="button" class="btn btn-secondary">Stop</button>
-                                <button id="btnReset" type="button" class="btn btn-secondary">Reset</button>
+                                <button id="btnSimulation" type="button" class="btn btn-primary" disabled>Start simulation</button>
                             </div>
-                            <div id="controlMessage" class="message" hidden></div>
+                            <div id="simulationMessage" class="message" hidden></div>
                         </div>
                     </div>
 
                     <div class="card">
                         <div class="card-header">
                             <h2>Boat</h2>
-                            <div class="card-subtitle">Speeds in knots, distances in nautical miles, times in simulated time</div>
+                            <div id="boatPhase" class="card-subtitle"></div>
+                            <div id="routeSummary" class="card-subtitle">No voyage yet</div>
                         </div>
                         <div class="card-body">
-                            <div id="boatEmpty" class="empty-state"><p>Press Start or Reset to see live data.</p></div>
-                            <div id="boatGrid" class="info-grid" hidden>
-                                <div class="info-item"><div class="info-label">Position</div><div id="vPosition" class="info-value">—</div></div>
-                                <div class="info-item"><div class="info-label">Speed over ground</div><div id="vSog" class="info-value">—</div><div id="vStw" class="info-sub"></div></div>
-                                <div class="info-item"><div class="info-label">Heading</div><div id="vHeading" class="info-value">—</div><div id="vCog" class="info-sub"></div></div>
-                                <div class="info-item"><div class="info-label">Distance to go</div><div id="vDistance" class="info-value">—</div><div id="vTimeToGo" class="info-sub"></div></div>
-                                <div class="info-item"><div class="info-label">Elapsed</div><div id="vElapsed" class="info-value">—</div></div>
-                                <div class="info-item"><div class="info-label">Point of sail</div><div id="vTack" class="info-value">—</div><div id="vLeeway" class="info-sub"></div></div>
+                            <div class="form-section">
+                                <form id="routeForm" novalidate>
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="startPosition">Start position</label>
+                                            <input id="startPosition" name="startPosition" type="text" class="form-control" placeholder="37.8, -122.4" autocomplete="off">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="endPosition">Destination</label>
+                                            <input id="endPosition" name="endPosition" type="text" class="form-control" placeholder="38.0, -122.0" autocomplete="off">
+                                        </div>
+                                    </div>
+                                </form>
+                                <div class="button-group">
+                                    <button id="btnStart" type="button" class="btn btn-primary">Sail</button>
+                                    <button id="btnStop" type="button" class="btn btn-secondary">Stop</button>
+                                    <button id="btnReset" type="button" class="btn btn-secondary">Reset</button>
+                                </div>
+                                <div class="form-help">Positions as "latitude, longitude" in decimal degrees. Reset moves the boat to the start position; Sail sails it.</div>
+                                <div id="controlMessage" class="message" hidden></div>
+                            </div>
+
+                            <div class="form-section">
+                                <div id="boatEmpty" class="empty-state"><p>Start the simulation to see live data.</p></div>
+                                <div id="boatGrid" class="info-grid" hidden>
+                                    <div class="info-item"><div class="info-label">Position</div><div id="vPosition" class="info-value">—</div></div>
+                                    <div class="info-item"><div class="info-label">Speed over ground</div><div id="vSog" class="info-value">—</div><div id="vStw" class="info-sub"></div></div>
+                                    <div class="info-item"><div class="info-label">Heading</div><div id="vHeading" class="info-value">—</div><div id="vCog" class="info-sub"></div></div>
+                                    <div class="info-item"><div class="info-label">Distance to go</div><div id="vDistance" class="info-value">—</div><div id="vTimeToGo" class="info-sub"></div></div>
+                                    <div class="info-item"><div class="info-label">Elapsed</div><div id="vElapsed" class="info-value">—</div></div>
+                                    <div class="info-item"><div class="info-label">Point of sail</div><div id="vTack" class="info-value">—</div><div id="vLeeway" class="info-sub"></div></div>
+                                </div>
+                                <div class="form-help">Speeds in knots, distances in nautical miles, times in simulated time.</div>
                             </div>
                         </div>
                     </div>
@@ -91,7 +94,7 @@
                             <div class="card-subtitle">Simulated wind, current and sea state</div>
                         </div>
                         <div class="card-body">
-                            <div id="conditionsEmpty" class="empty-state"><p>Press Start or Reset to see live data.</p></div>
+                            <div id="conditionsEmpty" class="empty-state"><p>Start the simulation to see live data.</p></div>
                             <div id="conditionsGrid" class="info-grid" hidden>
                                 <div class="info-item"><div class="info-label">True wind</div><div id="wTrue" class="info-value">—</div><div id="wTrueAngle" class="info-sub"></div></div>
                                 <div class="info-item"><div class="info-label">Apparent wind</div><div id="wApparent" class="info-value">—</div><div id="wApparentAngle" class="info-sub"></div></div>
@@ -136,7 +139,7 @@
                                 </div>
                                 <div class="form-group">
                                     <label class="form-check"><input name="autoStart" type="checkbox"> Sail when the plugin starts</label>
-                                    <div class="form-help">Carries on a voyage that was sailing, or starts a new one if there is none. Off: after a SignalK restart a voyage that was sailing waits stopped. A voyage you stopped always stays stopped.</div>
+                                    <div class="form-help">Carries on a voyage that was sailing, or starts a new one if there is none. Off: after a SignalK restart a voyage that was sailing waits stopped. A voyage you stopped always stays stopped. Only applies while the simulation is on.</div>
                                 </div>
                             </div>
 

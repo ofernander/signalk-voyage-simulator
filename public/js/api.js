@@ -30,6 +30,14 @@ const Api = {
         return this.request('GET', '/state');
     },
 
+    startSimulation() {
+        return this.request('POST', '/simulation/start');
+    },
+
+    stopSimulation() {
+        return this.request('POST', '/simulation/stop');
+    },
+
     startVoyage() {
         return this.request('POST', '/voyage/start');
     },

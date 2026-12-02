@@ -5,18 +5,25 @@ const UI = {
     KNOTS_PER_MS: 1.943844,
     METERS_PER_NM: 1852,
 
+    // Header status: the simulation on or off
     STATUS: {
-        idle: 'Idle',
+        simulating: 'Simulating',
+        'not-simulating': 'Not simulating'
+    },
+
+    // The boat's voyage phase, shown on the Boat controls card
+    BOAT_PHASE: {
+        idle: 'No voyage',
         sailing: 'Sailing',
         stopped: 'Stopped',
         arrived: 'Arrived'
     },
 
-    // Update status indicator: a voyage phase, or 'offline' with a reason
-    updateStatus(phase, text) {
+    // Update status indicator: simulating, not-simulating, or 'offline' with a reason
+    updateStatus(kind, text) {
         const indicator = document.querySelector('.status-indicator');
-        indicator.querySelector('.status-text').textContent = text || this.STATUS[phase] || phase;
-        indicator.querySelector('.status-dot').className = `status-dot ${phase}`;
+        indicator.querySelector('.status-text').textContent = text || this.STATUS[kind] || kind;
+        indicator.querySelector('.status-dot').className = `status-dot ${kind}`;
     },
 
     setText(id, text) {

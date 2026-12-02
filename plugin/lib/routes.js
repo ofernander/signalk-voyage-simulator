@@ -2,11 +2,15 @@
  * Routes — the REST API the webapp calls, mounted by SignalK at
  * /plugins/signalk-voyage-simulator.
  *
- *   GET  /api/state          readonly   phase, voyage, wind, current, settings
- *   POST /api/voyage/start   readwrite  sail: carry on a stopped voyage, or begin a new one
- *   POST /api/voyage/stop    readwrite  hold the boat where it is
- *   POST /api/voyage/reset   readwrite  boat to the settings start position, stopped
- *   PUT  /api/settings       admin      partial settings object
+ *   GET  /api/state             readonly   simulating, phase, voyage, wind, current, settings
+ *   POST /api/simulation/start  readwrite  start publishing simulated data
+ *   POST /api/simulation/stop   readwrite  stop a sailing boat and publish nothing
+ *   POST /api/voyage/start      readwrite  sail: carry on a stopped voyage, or begin a new one
+ *   POST /api/voyage/stop       readwrite  hold the boat where it is
+ *   POST /api/voyage/reset      readwrite  boat to the settings start position, stopped
+ *   PUT  /api/settings          admin      partial settings object (not simulating)
+ *
+ * The voyage controls answer 409 while the simulation is off.
  *
  * SignalK makes plugin routes admin-only unless they are registered through
  * router.access(level) (signalk-server docs/develop/plugins/README.md). Older
@@ -20,6 +24,14 @@
  */
 const MAX_BODY_BYTES = 16 * 1024;
 
+/** 409 messages for refused controls, by the simulator's error code. */
+const CONFLICTS = {
+  already_simulating: 'The simulation is already running.',
+  not_simulating: 'The simulation is off. Start the simulation first.',
+  already_sailing: 'The boat is already sailing.',
+  not_sailing: 'The boat is not sailing.'
+};
+
 /**
  * @param {object} router      SignalK plugin router (Express)
  * @param {Function} getContext  () => { simulator, settings } | null
@@ -31,25 +43,26 @@ function registerRoutes(router, getContext) {
     return [200, snapshot(ctx)];
   }));
 
-  at('readwrite').post('/api/voyage/start', handler(getContext, async (ctx) => {
-    const r = ctx.simulator.startVoyage();
-    if (!r.ok) return [409, { error: r.error, message: 'The boat is already sailing.', state: snapshot(ctx) }];
-    return [200, { ok: true, state: snapshot(ctx) }];
-  }));
-
-  at('readwrite').post('/api/voyage/stop', handler(getContext, async (ctx) => {
-    const r = ctx.simulator.stopVoyage();
-    if (!r.ok) return [409, { error: r.error, message: 'The boat is not sailing.', state: snapshot(ctx) }];
-    return [200, { ok: true, state: snapshot(ctx) }];
-  }));
-
-  at('readwrite').post('/api/voyage/reset', handler(getContext, async (ctx) => {
-    ctx.simulator.resetVoyage();
-    return [200, { ok: true, state: snapshot(ctx) }];
-  }));
+  const control = (path, run) => {
+    at('readwrite').post(path, handler(getContext, async (ctx) => {
+      const r = run(ctx.simulator);
+      if (!r.ok) return [409, { error: r.error, message: CONFLICTS[r.error], state: snapshot(ctx) }];
+      return [200, { ok: true, state: snapshot(ctx) }];
+    }));
+  };
+  control('/api/simulation/start', (sim) => sim.startSimulation());
+  control('/api/simulation/stop', (sim) => sim.stopSimulation());
+  control('/api/voyage/start', (sim) => sim.startVoyage());
+  control('/api/voyage/stop', (sim) => sim.stopVoyage());
+  control('/api/voyage/reset', (sim) => sim.resetVoyage());
 
   // Admin only: registered directly, without access().
+  // simulating is changed only through the simulation controls, which also
+  // stop a sailing boat and start or stop the loop.
   router.put('/api/settings', handler(getContext, async (ctx, body) => {
+    if (Object.hasOwn(body, 'simulating')) {
+      return [400, { error: 'invalid_settings', errors: ['simulating is changed with the simulation controls'] }];
+    }
     const r = ctx.settings.update(body);
     if (!r.ok) return [400, { error: 'invalid_settings', errors: r.errors }];
     return [200, { ok: true, settings: r.settings, state: snapshot(ctx) }];

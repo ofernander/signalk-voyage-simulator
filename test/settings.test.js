@@ -28,6 +28,10 @@ test('autoStart is off by default', () => {
   assert.equal(defaults().autoStart, false);
 });
 
+test('the simulation is on by default', () => {
+  assert.equal(defaults().simulating, true);
+});
+
 test('unknown keys are rejected', () => {
   const r = validate({ resetOnStart: true });
   assert.equal(r.ok, false);

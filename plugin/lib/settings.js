@@ -17,6 +17,7 @@ const path = require('node:path');
 /** Every setting: default value and validation rule. */
 const FIELDS = {
   autoStart:        { type: 'boolean', default: false },
+  simulating:       { type: 'boolean', default: true },     // master switch: publish anything at all
   startPosition:    { type: 'position', default: '37.8, -122.4' },
   endPosition:      { type: 'position', default: '38.0, -122.0' },
   updateInterval:   { type: 'number', default: 1, min: 0.1, max: 60 },      // seconds
