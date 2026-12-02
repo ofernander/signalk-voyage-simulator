@@ -1,6 +1,23 @@
 # Changelog
 
-## 0.1.0 - Unreleased
+## Unreleased
+
+- Simulation on/off switch in the webapp. While it is on (the default), the boat is always published, including at rest from the moment the plugin starts, so test servers have static data without sailing a voyage. Off publishes nothing. The switch is kept across SignalK restarts.
+- A stopped or arrived boat is published every update interval at zero speed, with the weather still changing, instead of once.
+- The boat controls are now Sail, Stop and Reset, and work only while the simulation is on. Auto start only sails while the simulation is on.
+- The header shows Simulating or Not simulating. The boat's state, the route and the boat controls are together in one Boat card.
+- New API routes `POST /api/simulation/start` and `POST /api/simulation/stop`.
+
+## 0.1.2
+
+- The webapp header and browser tab use the new app icon.
+- Smaller App Store screenshot.
+
+## 0.1.1
+
+- New app icon.
+
+## 0.1.0
 
 First release.
 
@@ -14,3 +31,4 @@ First release.
 - Stopping publishes zero speed so charts stop moving the boat.
 - Voyages keep their progress across SignalK restarts and wait stopped until started. Optional auto start sails on, or starts a new voyage, when the plugin starts.
 - Settings from earlier test builds' plugin config are copied into the webapp settings on first start.
+- App Store icon and screenshot.
