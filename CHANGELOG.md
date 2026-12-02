@@ -4,9 +4,10 @@
 
 - Simulation on/off switch in the webapp. While it is on (the default), the boat is always published, including at rest from the moment the plugin starts, so test servers have static data without sailing a voyage. Off publishes nothing. The switch is kept across SignalK restarts.
 - A stopped or arrived boat is published every update interval at zero speed, with the weather still changing, instead of once.
-- The boat controls are now Sail, Stop and Reset, and work only while the simulation is on. Auto start only sails while the simulation is on.
+- The boat controls are now Sail, Stop and Reset, and work only while the simulation is on. Sail uses the route in the boxes: a changed route starts a new voyage from its start position, without pressing Reset first. Auto start only sails while the simulation is on.
 - The header shows Simulating or Not simulating. The boat's state, the route and the boat controls are together in one Boat card.
 - New API routes `POST /api/simulation/start` and `POST /api/simulation/stop`.
+- Real weather: a **Use real weather from SignalK** setting (off by default, built-in weather otherwise) sails the boat in the wind, current and waves a weather plugin such as Virtual Weather Sensors publishes to SignalK for the boat's position. Only real values are used, never mixed with built-in weather: without a real wind speed and direction the boat waits at zero speed. With real weather on the simulator does not republish the weather; it publishes navigation data and the boat's own wind instrument readings (true and apparent wind speed and angle), calculated from the real wind and the boat's movement. Wind changes are eased in. The Conditions card says which weather is in use and tags each value Real with its source, Not in SignalK, or Built-in.
 
 ## 0.1.2
 

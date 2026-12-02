@@ -69,7 +69,7 @@
                                     <button id="btnStop" type="button" class="btn btn-secondary">Stop</button>
                                     <button id="btnReset" type="button" class="btn btn-secondary">Reset</button>
                                 </div>
-                                <div class="form-help">Positions as "latitude, longitude" in decimal degrees. Reset moves the boat to the start position; Sail sails it.</div>
+                                <div class="form-help">Positions as "latitude, longitude" in decimal degrees. Sail sails this route; if it differs from the voyage the boat is on, Sail starts a new voyage from the start position. Reset moves the boat to the start position without sailing.</div>
                                 <div id="controlMessage" class="message" hidden></div>
                             </div>
 
@@ -91,15 +91,15 @@
                     <div class="card">
                         <div class="card-header">
                             <h2>Conditions</h2>
-                            <div class="card-subtitle">Simulated wind, current and sea state</div>
+                            <div id="conditionsSource" class="card-subtitle">Simulated wind, current and sea state</div>
                         </div>
                         <div class="card-body">
                             <div id="conditionsEmpty" class="empty-state"><p>Start the simulation to see live data.</p></div>
                             <div id="conditionsGrid" class="info-grid" hidden>
-                                <div class="info-item"><div class="info-label">True wind</div><div id="wTrue" class="info-value">—</div><div id="wTrueAngle" class="info-sub"></div></div>
-                                <div class="info-item"><div class="info-label">Apparent wind</div><div id="wApparent" class="info-value">—</div><div id="wApparentAngle" class="info-sub"></div></div>
-                                <div class="info-item"><div class="info-label">Current</div><div id="cCurrent" class="info-value">—</div></div>
-                                <div class="info-item"><div class="info-label">Wave height</div><div id="cWaves" class="info-value">—</div></div>
+                                <div class="info-item"><div class="info-label">True wind</div><div id="wTrue" class="info-value">—</div><div id="wTrueAngle" class="info-sub"></div><div id="wTrueSource" class="info-tag"></div></div>
+                                <div class="info-item"><div class="info-label">Apparent wind</div><div id="wApparent" class="info-value">—</div><div id="wApparentAngle" class="info-sub"></div><div id="wApparentSource" class="info-tag"></div></div>
+                                <div class="info-item"><div class="info-label">Current</div><div id="cCurrent" class="info-value">—</div><div id="cCurrentSource" class="info-tag"></div></div>
+                                <div class="info-item"><div class="info-label">Wave height</div><div id="cWaves" class="info-value">—</div><div id="cWavesSource" class="info-tag"></div></div>
                             </div>
                         </div>
                     </div>
@@ -145,43 +145,49 @@
 
                             <div class="form-section">
                                 <h3>Weather</h3>
-                                <div class="form-row">
-                                    <div class="form-group">
-                                        <label for="windSpeedMin">Min wind speed (m/s)</label>
-                                        <input id="windSpeedMin" name="windSpeedMin" type="number" class="form-control" min="0" max="50" step="any">
-                                    </div>
-                                    <div class="form-group">
-                                        <label for="windSpeedMax">Max wind speed (m/s)</label>
-                                        <input id="windSpeedMax" name="windSpeedMax" type="number" class="form-control" min="0" max="50" step="any">
-                                    </div>
+                                <div class="form-group">
+                                    <label class="form-check"><input name="useRealWeather" type="checkbox"> Use real weather from SignalK</label>
+                                    <div class="form-help">Off: built-in weather from the settings below. On: only the real wind, current and waves that a weather plugin such as Virtual Weather Sensors publishes to SignalK for the boat's position, updated as often as that plugin fetches. The settings below are not used. Without a real wind speed and direction the boat waits at zero speed; without real current or waves there are none.</div>
                                 </div>
-                                <div class="form-row">
-                                    <div class="form-group">
-                                        <label for="windDirection">Wind direction (°true, from)</label>
-                                        <input id="windDirection" name="windDirection" type="number" class="form-control" min="0" max="360" step="any">
+                                <fieldset id="builtInWeather" class="form-fieldset">
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="windSpeedMin">Min wind speed (m/s)</label>
+                                            <input id="windSpeedMin" name="windSpeedMin" type="number" class="form-control" min="0" max="50" step="any">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="windSpeedMax">Max wind speed (m/s)</label>
+                                            <input id="windSpeedMax" name="windSpeedMax" type="number" class="form-control" min="0" max="50" step="any">
+                                        </div>
                                     </div>
-                                    <div class="form-group">
-                                        <label for="windVariation">Wind shift (± degrees)</label>
-                                        <input id="windVariation" name="windVariation" type="number" class="form-control" min="0" max="180" step="any">
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="windDirection">Wind direction (°true, from)</label>
+                                            <input id="windDirection" name="windDirection" type="number" class="form-control" min="0" max="360" step="any">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="windVariation">Wind shift (± degrees)</label>
+                                            <input id="windVariation" name="windVariation" type="number" class="form-control" min="0" max="180" step="any">
+                                        </div>
                                     </div>
-                                </div>
-                                <div class="form-row">
-                                    <div class="form-group">
-                                        <label for="currentSpeed">Current speed (m/s)</label>
-                                        <input id="currentSpeed" name="currentSpeed" type="number" class="form-control" min="0" max="10" step="any">
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="currentSpeed">Current speed (m/s)</label>
+                                            <input id="currentSpeed" name="currentSpeed" type="number" class="form-control" min="0" max="10" step="any">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="currentDirection">Current direction (°true, toward)</label>
+                                            <input id="currentDirection" name="currentDirection" type="number" class="form-control" min="0" max="360" step="any">
+                                        </div>
                                     </div>
-                                    <div class="form-group">
-                                        <label for="currentDirection">Current direction (°true, toward)</label>
-                                        <input id="currentDirection" name="currentDirection" type="number" class="form-control" min="0" max="360" step="any">
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="waveHeight">Starting wave height (m)</label>
+                                            <input id="waveHeight" name="waveHeight" type="number" class="form-control" min="0" max="20" step="any">
+                                            <div class="form-help">Waves then build or ease with the wind.</div>
+                                        </div>
                                     </div>
-                                </div>
-                                <div class="form-row">
-                                    <div class="form-group">
-                                        <label for="waveHeight">Starting wave height (m)</label>
-                                        <input id="waveHeight" name="waveHeight" type="number" class="form-control" min="0" max="20" step="any">
-                                        <div class="form-help">Waves then build or ease with the wind.</div>
-                                    </div>
-                                </div>
+                                </fieldset>
                             </div>
 
                             <div class="form-section">

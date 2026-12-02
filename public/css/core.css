@@ -181,6 +181,23 @@ body {
     margin-top: 4px;
 }
 
+/* Where a Conditions value came from: Built-in, or Real with its source */
+.info-tag {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 1px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    background-color: var(--border-color);
+    color: var(--text-secondary);
+}
+
+.info-tag.real {
+    background-color: #c6f6d5;
+    color: #22543d;
+}
+
 /* Tabs */
 .tabs {
     display: flex;
@@ -256,6 +273,24 @@ body {
     font-family: inherit;
     font-size: 14px;
     transition: border-color 0.2s;
+}
+
+.form-control:disabled {
+    background-color: var(--background);
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
+/* A group of fields that can be disabled together, without fieldset chrome */
+.form-fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.form-fieldset:disabled label {
+    color: var(--text-secondary);
 }
 
 .form-control:focus {

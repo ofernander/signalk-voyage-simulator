@@ -116,6 +116,12 @@ class VoyageApp {
         UI.setText('vTimeToGo', voyage.timeToGo === null ? '' : `About ${UI.formatDuration(voyage.timeToGo)} to go`);
         UI.setText('vElapsed', UI.formatDuration(voyage.elapsed));
 
+        if (!this.state.wind) {
+            // No wind (real weather with no real wind): no tack or point of sail
+            UI.setText('vTack', '—');
+            UI.setText('vLeeway', 'No wind');
+            return;
+        }
         const twa = this.state.wind.angleTrue;
         UI.setText('vTack', `${twa < 0 ? 'Port' : 'Starboard'} tack`);
         UI.setText('vLeeway', `${UI.pointOfSail(twa)} · leeway ${UI.angleSide(voyage.leeway)}`);
@@ -126,13 +132,38 @@ class VoyageApp {
         UI.toggle('conditionsGrid', Boolean(state));
         if (!state) return;
 
+        UI.setText('conditionsSource', UI.weatherSource(state.weatherFeed));
+
+        // wind, current and waveHeight are null when real weather has none of them
         const { wind, current } = state;
-        UI.setValue('wTrue', UI.knots(wind.speedTrue), `kn from ${UI.degrees(wind.directionTrue)}°T`);
-        UI.setText('wTrueAngle', `Angle ${UI.angleSide(wind.angleTrue)}`);
-        UI.setValue('wApparent', UI.knots(wind.speedApparent), 'kn');
-        UI.setText('wApparentAngle', `Angle ${UI.angleSide(wind.angleApparent)}`);
-        UI.setValue('cCurrent', UI.knots(current.drift), `kn toward ${UI.degrees(current.setTrue)}°T`);
-        UI.setValue('cWaves', state.waveHeight.toFixed(1), 'm');
+        if (wind) {
+            UI.setValue('wTrue', UI.knots(wind.speedTrue), `kn from ${UI.degrees(wind.directionTrue)}°T`);
+            UI.setText('wTrueAngle', `Angle ${UI.angleSide(wind.angleTrue)}`);
+            UI.setValue('wApparent', UI.knots(wind.speedApparent), 'kn');
+            UI.setText('wApparentAngle', `Angle ${UI.angleSide(wind.angleApparent)}`);
+        } else {
+            UI.setText('wTrue', '—');
+            UI.setText('wTrueAngle', '');
+            UI.setText('wApparent', '—');
+            UI.setText('wApparentAngle', '');
+        }
+        if (current) {
+            UI.setValue('cCurrent', UI.knots(current.drift), `kn toward ${UI.degrees(current.setTrue)}°T`);
+        } else {
+            UI.setText('cCurrent', '—');
+        }
+        if (state.waveHeight === null) {
+            UI.setText('cWaves', '—');
+        } else {
+            UI.setValue('cWaves', state.waveHeight.toFixed(1), 'm');
+        }
+
+        const feed = state.weatherFeed || {};
+        const sources = feed.sources || {};
+        UI.setSourceTag('wTrueSource', feed.enabled, sources.windSpeed, sources.windDirection);
+        UI.setSourceTag('wApparentSource', feed.enabled, sources.windSpeed, sources.windDirection);
+        UI.setSourceTag('cCurrentSource', feed.enabled, sources.current);
+        UI.setSourceTag('cWavesSource', feed.enabled, sources.waves);
     }
 
     // --- voyage controls -------------------------------------------------------
@@ -149,18 +180,36 @@ class VoyageApp {
         // Sail and Reset save the route boxes first: Sail uses them when it
         // begins a new voyage, Reset always moves the boat to their start.
         document.getElementById('btnStart').addEventListener('click', () => {
-            const carryOn = this.state && this.state.phase === 'stopped';
+            const carryOn = this.state && this.state.phase === 'stopped' && this.routeMatchesVoyage();
+            if (!carryOn && this.voyageUnderWay()
+                && !window.confirm('Start a new voyage from the start position? Progress on this voyage is lost.')) return;
             this.command(() => this.withRouteSaved(() => Api.startVoyage()), carryOn ? 'Sailing on.' : 'New voyage started.');
         });
         document.getElementById('btnStop').addEventListener('click', () => {
             this.command(() => Api.stopVoyage(), 'Stopped.');
         });
         document.getElementById('btnReset').addEventListener('click', () => {
-            const voyage = this.state && this.state.voyage;
-            const underWay = voyage && this.state.phase !== 'arrived' && voyage.elapsed > 0;
-            if (underWay && !window.confirm('Move the boat back to the start position? Progress on this voyage is lost.')) return;
+            if (this.voyageUnderWay()
+                && !window.confirm('Move the boat back to the start position? Progress on this voyage is lost.')) return;
             this.command(() => this.withRouteSaved(() => Api.resetVoyage()), 'Boat moved to the start position. Press Sail to set off.');
         });
+    }
+
+    /** True when the voyage has progress that Sail on a new route or Reset would lose. */
+    voyageUnderWay() {
+        const voyage = this.state && this.state.voyage;
+        return Boolean(voyage) && this.state.phase !== 'arrived' && voyage.elapsed > 0;
+    }
+
+    /** True when the route boxes hold the current voyage's start and destination. */
+    routeMatchesVoyage() {
+        const voyage = this.state && this.state.voyage;
+        if (!voyage) return false;
+        const parse = (name) => this.routeForm.elements[name].value.split(',').map((s) => Number.parseFloat(s));
+        const [startLat, startLon] = parse('startPosition');
+        const [endLat, endLon] = parse('endPosition');
+        return startLat === voyage.start.latitude && startLon === voyage.start.longitude
+            && endLat === voyage.destination.latitude && endLon === voyage.destination.longitude;
     }
 
     /** Save changed route boxes, then make the call. Resolves like an Api call. */
@@ -203,6 +252,7 @@ class VoyageApp {
     }
 
     setupSettingsForm() {
+        this.settingsForm.elements.useRealWeather.addEventListener('change', () => this.syncBuiltInWeather());
         this.settingsForm.addEventListener('input', () => {
             this.dirty.add(this.settingsForm);
             UI.showMessage('settingsMessage', '');
@@ -227,6 +277,12 @@ class VoyageApp {
                 input.value = value === undefined ? '' : String(value);
             }
         }
+        if (form === this.settingsForm) this.syncBuiltInWeather();
+    }
+
+    /** Grey out the built-in weather fields while the real weather box is ticked. */
+    syncBuiltInWeather() {
+        document.getElementById('builtInWeather').disabled = this.settingsForm.elements.useRealWeather.checked;
     }
 
     /** The form's values that differ from the saved settings, or { errors } for blank numbers. */

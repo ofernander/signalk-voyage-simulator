@@ -94,6 +94,50 @@ const UI = {
         return `${s}s`;
     },
 
+    // Which weather is in use, for the Conditions card. feed is the state's
+    // weatherFeed: whether real weather is on and, with it, the SignalK source
+    // of the wind speed, wind direction, current and waves (null where SignalK
+    // has none), and when the real wind was observed.
+    weatherSource(feed) {
+        if (!feed || !feed.enabled) return 'Weather: Built-in';
+        const s = feed.sources || {};
+        const hasWind = Boolean(s.windSpeed && s.windDirection);
+        const real = [...new Set([s.windSpeed, s.windDirection, s.current, s.waves].filter(Boolean))];
+        const missing = [!hasWind && 'wind', !s.current && 'current', !s.waves && 'waves'].filter(Boolean);
+        const observed = hasWind && feed.observedAt ? `, wind observed ${this.formatTime(feed.observedAt)}` : '';
+        let text = real.length
+            ? `Weather: Real, from ${real.join(', ')}${observed}.`
+            : 'Weather: Real, but SignalK has no wind, current or wave values yet.';
+        if (real.length && missing.length) text += ` Not in SignalK: ${missing.join(', ')}.`;
+        if (!hasWind) text += ' The boat waits at zero speed until SignalK has a real wind speed and direction.';
+        return text;
+    },
+
+    // Tag under a Conditions tile: Built-in when real weather is off;
+    // otherwise Real with its SignalK source, or Not in SignalK. A wind tile
+    // passes speed and direction sources, which may differ.
+    setSourceTag(id, realWeather, source, directionSource = source) {
+        const el = document.getElementById(id);
+        if (!realWeather) {
+            el.textContent = 'Built-in';
+            el.className = 'info-tag';
+        } else if (source && directionSource) {
+            el.textContent = source === directionSource
+                ? `Real · ${source}`
+                : `Real · speed ${source}, direction ${directionSource}`;
+            el.className = 'info-tag real';
+        } else {
+            el.textContent = 'Not in SignalK';
+            el.className = 'info-tag';
+        }
+    },
+
+    // ISO time as local hours and minutes
+    formatTime(iso) {
+        const d = new Date(iso);
+        return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    },
+
     // Point of sail from the true wind angle
     pointOfSail(twa) {
         const deg = Math.abs(twa) * 180 / Math.PI;

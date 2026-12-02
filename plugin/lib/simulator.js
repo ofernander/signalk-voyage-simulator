@@ -8,8 +8,9 @@
  * with no voyage yet, one is put at the settings start position, stopped.
  * The boat is published every tick, sailing or at rest (same position and
  * heading, zero speed, weather still changing). While it is off nothing is
- * published and the boat controls are refused. Turning it off stops a
- * sailing boat first.
+ * published and the boat controls are refused. Turning it off while sailing
+ * publishes zero speed once and keeps the boat's phase, so turning it back on
+ * carries on sailing from where it was.
  *
  * The boat, while the simulation is on, is in one of four phases:
  *   idle     no voyage yet (only seen while the simulation is off)
@@ -17,8 +18,9 @@
  *   stopped  the boat is held where it is; start carries on from there
  *   arrived  reached the destination
  * with three controls:
- *   start  sails: carries on a stopped voyage, or begins a new one on the
- *          settings route when there is none (idle or arrived)
+ *   start  sails: carries on a stopped voyage on the settings route, or
+ *          begins a new one from the settings start position when there is
+ *          none (idle or arrived) or the settings route has changed
  *   stop   holds the boat where it is
  *   reset  puts the boat at the settings start position, stopped, with the
  *          clock at zero; it never sails on its own
@@ -32,7 +34,8 @@
  * voyage when none is under way.
  *
  * Each tick advances simulated time by updateInterval × timeAcceleration
- * seconds: weather drifts, the autopilot picks a heading, boat speed comes
+ * seconds: weather drifts (or, with useRealWeather on, follows the real
+ * weather a weather plugin publishes to SignalK for the boat's position), the autopilot picks a heading, boat speed comes
  * from the polars, and the boat moves along its course over ground. Settings
  * are read every tick, so webapp edits to timing, weather and autopilot apply
  * at once; a voyage's start and destination are fixed when it is created.
@@ -53,6 +56,7 @@ const polars = require('./polars');
 const navigation = require('./navigation');
 const weather = require('./weather');
 const { parsePosition } = require('./settings');
+const { ObservedWeather } = require('./observations');
 
 const STATE_FILE = 'voyage-simulator-state.json';
 const SAVE_EVERY_TICKS = 60;
@@ -90,6 +94,8 @@ class VoyageSimulator {
     this.intervalHandle = null;
     this.loopMs = null;
     this.tickCount = 0;
+    this.observed = new ObservedWeather(app, { ownSource: providerId });
+    this.lastObserved = null;   // real weather read on the last tick
     this.statePath = path.join(app.getDataDirPath(), STATE_FILE);
   }
 
@@ -136,30 +142,34 @@ class VoyageSimulator {
   }
 
   /**
-   * Simulation on: publish the boat where it is, or put one at the settings
-   * start position if there is no voyage yet.
+   * Simulation on: a boat that was sailing when the simulation stopped
+   * carries on sailing; any other boat is published where it is; with no
+   * voyage yet, one is put at the settings start position.
    */
   startSimulation() {
     if (this.isSimulating()) return { ok: false, error: 'already_simulating' };
     this.settings.update({ simulating: true });
     if (!this.placeBoatIfIdle()) {
-      this.publishStopped();
+      if (this.phase !== 'sailing') this.publishStopped();
       this.syncLoop();
       this.reportStatus();
     }
     return { ok: true };
   }
 
-  /** Simulation off: stop a sailing boat (one zero-speed delta), then publish nothing. */
+  /**
+   * Simulation off: publish nothing more. A sailing boat publishes zero
+   * speed once and keeps its phase, so startSimulation carries on sailing.
+   */
   stopSimulation() {
     if (!this.isSimulating()) return { ok: false, error: 'not_simulating' };
     this.settings.update({ simulating: false });
     if (this.phase === 'sailing') {
-      this.setPhase('stopped');
-    } else {
-      this.syncLoop();
-      this.reportStatus();
+      this.publishStopped();
+      this.saveState();
     }
+    this.syncLoop();
+    this.reportStatus();
     return { ok: true };
   }
 
@@ -176,7 +186,7 @@ class VoyageSimulator {
   /** Plugin stop: hold the boat and save the voyage so the next start picks it up. */
   stop() {
     this.app.debug('Stopping voyage simulator');
-    if (this.phase === 'sailing') {
+    if (this.phase === 'sailing' && this.isSimulating()) {
       this.publishStopped();
     }
     if (this.state) {
@@ -188,18 +198,28 @@ class VoyageSimulator {
   }
 
   /**
-   * Start control: carry on a stopped voyage, or begin a new one on the
-   * settings route when there is none.
+   * Start control: carry on a stopped voyage if it is on the settings route;
+   * otherwise (no voyage, arrived, or the route was changed) begin a new one
+   * from the settings start position.
    */
   startVoyage() {
     if (!this.isSimulating()) return { ok: false, error: 'not_simulating' };
     if (this.phase === 'sailing') return { ok: false, error: 'already_sailing' };
-    if (this.phase === 'stopped') {
+    if (this.phase === 'stopped' && this.onSettingsRoute()) {
       this.setPhase('sailing');
     } else {
       this.newVoyage('sailing');
     }
     return { ok: true };
+  }
+
+  /** True when the current voyage's start and destination are the settings route. */
+  onSettingsRoute() {
+    const s = this.settings.get();
+    const start = parsePosition(s.startPosition, 'Start position');
+    const destination = parsePosition(s.endPosition, 'End position');
+    const same = (a, b) => a.latitude === b.latitude && a.longitude === b.longitude;
+    return same(start, this.state.start) && same(destination, this.state.destination);
   }
 
   /** Stop control: hold the boat where it is. */
@@ -324,8 +344,16 @@ class VoyageSimulator {
       stw: 0,
       drift: 0,
       elapsed,
-      weather: weather.initialize(this.settings.get())
+      weather: this.startingWeather()
     };
+  }
+
+  /** Weather for a new or restored voyage: built-in, or the real weather SignalK has now. */
+  startingWeather() {
+    const s = this.settings.get();
+    const wx = weather.initialize(s);
+    if (s.useRealWeather) weather.update(wx, s, 0, this.observedWeather(s));
+    return wx;
   }
 
   /** Built-in polars if no file is configured or the file fails to load. */
@@ -349,7 +377,8 @@ class VoyageSimulator {
     if (!v) return { simulating, phase: this.phase, voyage: null };
 
     const wx = v.weather;
-    const twa = weather.getTrueWindAngle(wx, v.heading);
+    const hasWind = wx.windSpeed !== null;
+    const twa = hasWind ? weather.getTrueWindAngle(wx, v.heading) : null;
     const distanceToGo = navigation.calculateDistance(
       v.position.latitude, v.position.longitude, v.destination.latitude, v.destination.longitude
     );
@@ -370,15 +399,19 @@ class VoyageSimulator {
         distanceToGo,
         timeToGo: v.sog > 0 && this.phase === 'sailing' ? distanceToGo / v.sog : null
       },
-      wind: {
-        speedTrue: wx.windSpeed,
-        directionTrue: wx.windDirection,
-        angleTrue: twa,
-        speedApparent: weather.getApparentWindSpeed(wx.windSpeed, twa, v.stw),
-        angleApparent: weather.getApparentWindAngle(wx.windSpeed, twa, v.stw)
-      },
-      current: { drift: wx.currentSpeed, setTrue: wx.currentDirection },
-      waveHeight: wx.waveHeight
+      // null when there is no wind, current or wave height (real weather only)
+      wind: hasWind
+        ? {
+          speedTrue: wx.windSpeed,
+          directionTrue: wx.windDirection,
+          angleTrue: twa,
+          speedApparent: weather.getApparentWindSpeed(wx.windSpeed, twa, v.stw),
+          angleApparent: weather.getApparentWindAngle(wx.windSpeed, twa, v.stw)
+        }
+        : null,
+      current: wx.currentSpeed === null ? null : { drift: wx.currentSpeed, setTrue: wx.currentDirection },
+      waveHeight: wx.waveHeight,
+      weatherFeed: this.weatherFeed(wx)
     };
   }
 
@@ -404,9 +437,36 @@ class VoyageSimulator {
     }
   }
 
+  /** With useRealWeather on, the real weather SignalK has now; null (built-in) when off. */
+  observedWeather(s) {
+    this.lastObserved = s.useRealWeather ? this.observed.read() : null;
+    return this.lastObserved;
+  }
+
+  /**
+   * For the webapp: whether real weather is on, and with it, the SignalK
+   * source of the wind speed, wind direction, current and waves in use on the
+   * last tick (null where SignalK has none, so there is none).
+   */
+  weatherFeed(wx) {
+    const enabled = this.settings.get().useRealWeather;
+    const real = enabled ? this.lastObserved : null;
+    const windReal = real && wx.windSource === 'observed';
+    return {
+      enabled,
+      observedAt: windReal ? real.date : null,
+      sources: {
+        windSpeed: windReal ? real.sources.windSpeed : null,
+        windDirection: windReal ? real.sources.windDirection : null,
+        current: real && wx.currentSpeed !== null ? real.sources.current : null,
+        waves: real && wx.waveSource === 'observed' ? real.sources.waves : null
+      }
+    };
+  }
+
   /** At rest: the weather moves on, the boat stays put at zero speed. */
   restTick(s) {
-    weather.update(this.state.weather, s, s.updateInterval * s.timeAcceleration);
+    weather.update(this.state.weather, s, s.updateInterval * s.timeAcceleration, this.observedWeather(s));
     this.publishStopped();
   }
 
@@ -423,29 +483,39 @@ class VoyageSimulator {
     const wx = this.state.weather;
 
     this.state.elapsed += timeStep;
-    weather.update(wx, s, timeStep);
+    weather.update(wx, s, timeStep, this.observedWeather(s));
 
     // Autopilot: steer for the destination, tacking if it is upwind
     const bearingToDestination = navigation.calculateBearing(
       position.latitude, position.longitude, destination.latitude, destination.longitude
     );
-    if (s.targetVMG) {
+    const hasWind = wx.windSpeed !== null;
+    if (s.targetVMG && hasWind) {
       const course = this.calculateVMGHeading(bearingToDestination, wx.windDirection, s.autoTack, this.state.tack);
       this.state.heading = course.heading;
       this.state.tack = course.tack;
     } else {
       this.state.heading = bearingToDestination;
+      if (!hasWind) this.state.tack = null;
     }
 
-    const twa = weather.getTrueWindAngle(wx, this.state.heading);
-    this.state.stw = polars.getBoatSpeed(this.polars, wx.windSpeed, twa);
-    this.state.drift = this.calculateLeeway(twa);
+    if (hasWind) {
+      const twa = weather.getTrueWindAngle(wx, this.state.heading);
+      this.state.stw = polars.getBoatSpeed(this.polars, wx.windSpeed, twa);
+      this.state.drift = this.calculateLeeway(twa);
 
-    // Over the ground: boat velocity through the water (along heading +
-    // leeway) plus the current vector
-    const ground = this.groundVelocity(this.state.stw, this.state.heading + this.state.drift, wx);
-    this.state.cog = ground.cog;
-    this.state.sog = ground.sog;
+      // Over the ground: boat velocity through the water (along heading +
+      // leeway) plus the current vector
+      const ground = this.groundVelocity(this.state.stw, this.state.heading + this.state.drift, wx);
+      this.state.cog = ground.cog;
+      this.state.sog = ground.sog;
+    } else {
+      // No wind (real weather with no real wind): the boat waits at zero speed
+      this.state.stw = 0;
+      this.state.drift = 0;
+      this.state.cog = this.state.heading;
+      this.state.sog = 0;
+    }
 
     // Arrive if this step reaches the destination, so long steps at high time
     // acceleration cannot jump past it
@@ -457,7 +527,9 @@ class VoyageSimulator {
 
     this.state.position = arrived
       ? { latitude: destination.latitude, longitude: destination.longitude }
-      : navigation.calculateNewPosition(position.latitude, position.longitude, this.state.cog, step);
+      : step > 0
+        ? navigation.calculateNewPosition(position.latitude, position.longitude, this.state.cog, step)
+        : position; // not moving: recalculating would drift by rounding error
 
     this.sendDeltas();
 
@@ -540,11 +612,14 @@ class VoyageSimulator {
   /**
    * Course and speed over ground: the boat's velocity through the water
    * plus the current. currentDirection is the set (direction the current
-   * flows toward), as in SignalK environment.current.setTrue.
+   * flows toward), as in SignalK environment.current.setTrue. No current
+   * (null, real weather only) adds nothing.
    */
   groundVelocity(stw, waterTrack, wx) {
-    const east = stw * Math.sin(waterTrack) + wx.currentSpeed * Math.sin(wx.currentDirection);
-    const north = stw * Math.cos(waterTrack) + wx.currentSpeed * Math.cos(wx.currentDirection);
+    const drift = wx.currentSpeed === null ? 0 : wx.currentSpeed;
+    const set = wx.currentDirection === null ? 0 : wx.currentDirection;
+    const east = stw * Math.sin(waterTrack) + drift * Math.sin(set);
+    const north = stw * Math.cos(waterTrack) + drift * Math.cos(set);
     return {
       cog: navigation.normalizeAngle(Math.atan2(east, north)),
       sog: Math.hypot(east, north)
@@ -585,7 +660,6 @@ class VoyageSimulator {
    */
   sendDeltas() {
     const { position, weather: wx, heading, stw } = this.state;
-    const twa = weather.getTrueWindAngle(wx, heading);
 
     const values = [
       { path: 'navigation.position', value: { latitude: position.latitude, longitude: position.longitude } },
@@ -593,16 +667,31 @@ class VoyageSimulator {
       { path: 'navigation.speedOverGround', value: this.state.sog },
       { path: 'navigation.speedThroughWater', value: stw },
       { path: 'navigation.headingTrue', value: heading },
-      { path: 'navigation.leewayAngle', value: this.state.drift },
-      { path: 'environment.wind.speedTrue', value: wx.windSpeed },
-      { path: 'environment.wind.directionTrue', value: wx.windDirection },
-      { path: 'environment.wind.angleTrueWater', value: twa },
-      { path: 'environment.wind.speedApparent', value: weather.getApparentWindSpeed(wx.windSpeed, twa, stw) },
-      { path: 'environment.wind.angleApparent', value: weather.getApparentWindAngle(wx.windSpeed, twa, stw) },
-      { path: 'environment.current', value: { drift: wx.currentSpeed, setTrue: wx.currentDirection } },
-      // Not in the SignalK spec; kept for apps that want sea state (see README)
-      { path: 'environment.water.waves.significantHeight', value: wx.waveHeight }
+      { path: 'navigation.leewayAngle', value: this.state.drift }
     ];
+    // The boat's own wind instruments: true and apparent wind relative to
+    // the boat, calculated from the wind (built-in or real) and the boat's
+    // movement. None without wind (real weather with no real wind).
+    const realWeather = this.settings.get().useRealWeather;
+    if (wx.windSpeed !== null) {
+      const twa = weather.getTrueWindAngle(wx, heading);
+      values.push(
+        { path: 'environment.wind.speedTrue', value: wx.windSpeed },
+        { path: 'environment.wind.angleTrueWater', value: twa },
+        { path: 'environment.wind.speedApparent', value: weather.getApparentWindSpeed(wx.windSpeed, twa, stw) },
+        { path: 'environment.wind.angleApparent', value: weather.getApparentWindAngle(wx.windSpeed, twa, stw) }
+      );
+    }
+    // The weather itself only when it is built-in. With real weather on, the
+    // weather plugin already publishes it, so it is not published twice.
+    if (!realWeather) {
+      values.push(
+        { path: 'environment.wind.directionTrue', value: wx.windDirection },
+        { path: 'environment.current', value: { drift: wx.currentSpeed, setTrue: wx.currentDirection } },
+        // Not in the SignalK spec; kept for apps that want sea state (see README)
+        { path: 'environment.water.waves.significantHeight', value: wx.waveHeight }
+      );
+    }
 
     // No source object: SignalK then sets $source to the provider id as is. A
     // source object without a talker becomes "<label>.XX" (getSourceId in

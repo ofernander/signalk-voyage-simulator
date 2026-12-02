@@ -39,3 +39,25 @@ test('speeds and distances convert to knots and nautical miles', () => {
   assert.equal(UI.nauticalMiles(1852), '1.00');
   assert.equal(UI.nauticalMiles(18520 * 2), '20.0');
 });
+
+test('the Conditions card says which weather is in use', () => {
+  assert.equal(UI.weatherSource(undefined), 'Weather: Built-in');
+  assert.equal(UI.weatherSource({ enabled: false, sources: {} }), 'Weather: Built-in');
+  const none = { windSpeed: null, windDirection: null, current: null, waves: null };
+  assert.equal(
+    UI.weatherSource({ enabled: true, observedAt: null, sources: none }),
+    'Weather: Real, but SignalK has no wind, current or wave values yet. The boat waits at zero speed until SignalK has a real wind speed and direction.'
+  );
+  const windOnly = UI.weatherSource({
+    enabled: true, observedAt: '2026-12-02T08:15:00.000Z',
+    sources: { ...none, windSpeed: 'open-meteo', windDirection: 'open-meteo' }
+  });
+  assert.match(windOnly, /^Weather: Real, from open-meteo, wind observed .+\. Not in SignalK: current, waves\.$/);
+  const currentOnly = UI.weatherSource({ enabled: true, observedAt: null, sources: { ...none, current: 'open-meteo-marine' } });
+  assert.equal(currentOnly, 'Weather: Real, from open-meteo-marine. Not in SignalK: wind, waves. The boat waits at zero speed until SignalK has a real wind speed and direction.');
+  const full = UI.weatherSource({
+    enabled: true, observedAt: null,
+    sources: { windSpeed: 'open-meteo', windDirection: 'open-meteo', current: 'open-meteo-marine', waves: 'open-meteo-marine' }
+  });
+  assert.equal(full, 'Weather: Real, from open-meteo, open-meteo-marine.');
+});

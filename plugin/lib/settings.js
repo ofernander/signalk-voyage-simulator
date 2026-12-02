@@ -22,6 +22,7 @@ const FIELDS = {
   endPosition:      { type: 'position', default: '38.0, -122.0' },
   updateInterval:   { type: 'number', default: 1, min: 0.1, max: 60 },      // seconds
   timeAcceleration: { type: 'number', default: 1, min: 0.1, max: 1000 },    // × real time
+  useRealWeather:   { type: 'boolean', default: false },   // real weather from SignalK instead of built-in weather
   windSpeedMin:     { type: 'number', default: 3, min: 0, max: 50 },        // m/s
   windSpeedMax:     { type: 'number', default: 8, min: 0, max: 50 },        // m/s
   windDirection:    { type: 'number', default: 270, min: 0, max: 360 },     // degrees true, from

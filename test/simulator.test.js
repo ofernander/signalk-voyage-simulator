@@ -194,17 +194,35 @@ test('arriving publishes zero speed at the destination', (t) => {
   sim.stop();
 });
 
-test('changing the route in settings does not move the voyage under way; reset applies it', (t) => {
+test('changing the route does not move a voyage under way; Sail after Stop starts a new voyage on it', (t) => {
   const { sim, settings } = makeSim(tempDir(t));
   sim.start();
   sim.startVoyage();
-  settings.update({ endPosition: '38.5, -122.0' });
-  assert.deepEqual(sim.getState().voyage.destination, DESTINATION);
+  sail(sim, 3);
+  settings.update({ startPosition: '37.5, -122.5', endPosition: '38.5, -122.0' });
+  assert.deepEqual(sim.getState().voyage.destination, DESTINATION, 'the voyage under way keeps its route');
+
   sim.stopVoyage();
   sim.startVoyage();
-  assert.deepEqual(sim.getState().voyage.destination, DESTINATION, 'start carries on the same voyage');
-  sim.resetVoyage();
-  assert.deepEqual(sim.getState().voyage.destination, { latitude: 38.5, longitude: -122.0 });
+  const { voyage } = sim.getState();
+  assert.equal(sim.phase, 'sailing');
+  assert.deepEqual(voyage.start, { latitude: 37.5, longitude: -122.5 });
+  assert.deepEqual(voyage.position, { latitude: 37.5, longitude: -122.5 }, 'from the new start position');
+  assert.deepEqual(voyage.destination, { latitude: 38.5, longitude: -122.0 });
+  assert.equal(voyage.elapsed, 0);
+  sim.stop();
+});
+
+test('Sail after Stop carries on when the route is unchanged', (t) => {
+  const { sim } = makeSim(tempDir(t));
+  sim.start();
+  sim.startVoyage();
+  sail(sim, 3);
+  const { position, elapsed } = sim.getState().voyage;
+  sim.stopVoyage();
+  sim.startVoyage();
+  assert.deepEqual(sim.getState().voyage.position, position);
+  assert.equal(sim.getState().voyage.elapsed, elapsed);
   sim.stop();
 });
 
@@ -259,7 +277,7 @@ test('an arrived boat keeps publishing at the destination', (t) => {
   sim.stop();
 });
 
-test('stopping the simulation stops a sailing boat with one zero-speed delta, then publishes nothing', (t) => {
+test('stopping the simulation while sailing publishes zero speed once, then nothing, and keeps the boat sailing', (t) => {
   const { app, sim, settings } = makeSim(tempDir(t));
   sim.start();
   sim.startVoyage();
@@ -268,17 +286,20 @@ test('stopping the simulation stops a sailing boat with one zero-speed delta, th
 
   assert.deepEqual(sim.stopSimulation(), { ok: true });
   assert.equal(settings.get().simulating, false, 'saved, so a restart stays off');
-  assert.equal(sim.phase, 'stopped');
+  assert.equal(sim.phase, 'sailing', 'kept, so starting the simulation carries on');
   assert.equal(lastValues(app)['navigation.speedOverGround'], 0);
   assert.deepEqual(lastValues(app)['navigation.position'], position);
   assert.equal(sim.loopWanted(), false);
   assert.equal(tick(sim, app, 2).length, 0);
   assert.equal(app.calls.status.at(-1), 'Not simulating');
   assert.equal(sim.getState().simulating, false);
+
+  const published = app.calls.deltas.length;
   sim.stop();
+  assert.equal(app.calls.deltas.length, published, 'a plugin stop while not simulating publishes nothing');
 });
 
-test('starting the simulation publishes the boat where it was, or places one if there is none', (t) => {
+test('starting the simulation places a boat if there is none, and carries on a boat that was sailing', (t) => {
   const { app, sim } = makeSim(tempDir(t), { simulating: false });
   sim.start();
   assert.equal(sim.phase, 'idle');
@@ -290,14 +311,33 @@ test('starting the simulation publishes the boat where it was, or places one if 
 
   sim.startVoyage();
   sail(sim, 3);
+  const { position, elapsed } = sim.getState().voyage;
+  sim.stopSimulation();
+  sim.startSimulation();
+  assert.equal(sim.phase, 'sailing', 'carries on sailing');
+  assert.equal(app.calls.status.at(-1), 'Simulating, boat sailing');
+  sim.update();
+  const voyage = sim.getState().voyage;
+  assert.ok(voyage.elapsed > elapsed, 'from where it left off');
+  assert.notDeepEqual(voyage.position, position, 'and moves on');
+  assert.ok(voyage.sog > 0);
+  sim.stop();
+});
+
+test('starting the simulation publishes a stopped boat where it is, and it stays stopped', (t) => {
+  const { app, sim } = makeSim(tempDir(t));
+  sim.start();
+  sim.startVoyage();
+  sail(sim, 3);
+  sim.stopVoyage();
   const position = { ...sim.getState().voyage.position };
   sim.stopSimulation();
   const published = app.calls.deltas.length;
   sim.startSimulation();
-  assert.equal(sim.phase, 'stopped', 'the boat does not sail on by itself');
+  assert.equal(sim.phase, 'stopped');
   assert.equal(app.calls.deltas.length, published + 1, 'published at once');
   assert.deepEqual(lastValues(app)['navigation.position'], position);
-  assert.equal(tick(sim, app, 2).length, 2);
+  assert.equal(lastValues(app)['navigation.speedOverGround'], 0);
   sim.stop();
 });
 
@@ -339,6 +379,122 @@ test('with the simulation off, a voyage that was sailing comes back stopped and 
   assert.deepEqual(sim.getState().voyage.position, before.position);
   assert.equal(app.calls.deltas.length, 0);
   assert.equal(tick(sim, app, 2).length, 0);
+  sim.stop();
+});
+
+// --- real weather from SignalK ---------------------------------------------------
+
+/** Give app a getSelfPath that holds a weather plugin's values (and nothing of ours). */
+function withSensor(app, data) {
+  app.getSelfPath = (p) => data[p];
+}
+
+/** The paths published on the last delta. */
+function lastPaths(app) {
+  return app.calls.deltas.at(-1).updates[0].values.map((v) => v.path);
+}
+
+test('with useRealWeather on the boat sails in the real wind and publishes only its own wind instruments', (t) => {
+  const { app, sim } = makeSim(tempDir(t), { useRealWeather: true });
+  const at = new Date().toISOString();
+  withSensor(app, {
+    'environment.wind.speedOverGround': { value: 9, $source: 'open-meteo', timestamp: at },
+    'environment.wind.directionTrue': { value: 0, $source: 'open-meteo', timestamp: at }
+  });
+  sim.start();
+  sim.update();
+
+  const state = sim.getState();
+  assert.equal(state.wind.speedTrue, 9);
+  assert.ok(near(state.wind.directionTrue, 0));
+  assert.deepEqual(state.weatherFeed, {
+    enabled: true, observedAt: at, sources: { windSpeed: 'open-meteo', windDirection: 'open-meteo', current: null, waves: null }
+  });
+  assert.equal(state.current, null, 'no real current, so none');
+  assert.equal(state.waveHeight, null, 'no real waves, so none');
+  sim.update();
+  const environment = lastPaths(app).filter((p) => p.startsWith('environment.')).sort();
+  assert.deepEqual(environment, [
+    'environment.wind.angleApparent', 'environment.wind.angleTrueWater',
+    'environment.wind.speedApparent', 'environment.wind.speedTrue'
+  ], 'boat wind instruments only: direction, current and waves are left to the weather plugin');
+  const values = lastValues(app);
+  const twa = sim.getState().wind.angleTrue;
+  assert.equal(values['environment.wind.speedTrue'], 9);
+  assert.ok(near(values['environment.wind.angleTrueWater'], twa));
+  assert.ok(near(values['environment.wind.speedApparent'], sim.getState().wind.speedApparent));
+  assert.ok(near(values['environment.wind.angleApparent'], sim.getState().wind.angleApparent));
+
+  // Sailing in the real northerly stays outside the no-go zone, and the
+  // apparent wind includes the boat's own speed
+  sim.startVoyage();
+  sim.update();
+  assert.ok(Math.abs(deg(sim.getState().wind.angleTrue)) >= 44);
+  assert.ok(sim.getState().voyage.stw > 0);
+  assert.ok(lastValues(app)['environment.wind.speedApparent'] > 9, 'sailing toward the wind raises the apparent wind');
+  sim.stop();
+});
+
+test('with useRealWeather on and no real wind, the boat waits at zero speed', (t) => {
+  const { app, sim } = makeSim(tempDir(t), { useRealWeather: true });
+  withSensor(app, {
+    // Speed without a direction is not enough to sail on
+    'environment.wind.speedOverGround': { value: 9, $source: 'open-meteo', timestamp: new Date().toISOString() },
+    'environment.current': { value: { drift: 0.5, setTrue: 0 }, $source: 'open-meteo-marine', timestamp: new Date().toISOString() }
+  });
+  sim.start();
+  sim.startVoyage();
+  sim.update();
+  sim.update();
+
+  const state = sim.getState();
+  assert.equal(state.phase, 'sailing');
+  assert.equal(state.wind, null);
+  assert.equal(state.voyage.sog, 0);
+  assert.equal(state.voyage.stw, 0);
+  assert.deepEqual(state.voyage.position, START, 'the boat has not moved');
+  assert.deepEqual(state.weatherFeed.sources, { windSpeed: null, windDirection: null, current: 'open-meteo-marine', waves: null });
+  assert.ok(!lastPaths(app).some((p) => p.startsWith('environment.')), 'no weather published');
+  sim.stop();
+});
+
+test('with useRealWeather on and nothing real in SignalK, nothing built-in is used or published', (t) => {
+  const { app, sim } = makeSim(tempDir(t), { useRealWeather: true });
+  withSensor(app, {});
+  sim.start();
+  sim.update();
+  const state = sim.getState();
+  assert.deepEqual(state.weatherFeed, {
+    enabled: true, observedAt: null, sources: { windSpeed: null, windDirection: null, current: null, waves: null }
+  });
+  assert.equal(state.wind, null);
+  assert.equal(state.current, null);
+  assert.equal(state.waveHeight, null);
+  assert.ok(!lastPaths(app).some((p) => p.startsWith('environment.')), 'no environment paths published');
+  sim.stop();
+});
+
+test('switching to real weather stops the simulator publishing weather', (t) => {
+  const { app, sim, settings } = makeSim(tempDir(t));
+  withSensor(app, {});
+  sim.start();
+  sim.update();
+  assert.ok(lastPaths(app).includes('environment.wind.speedTrue'), 'built-in weather published');
+
+  settings.update({ useRealWeather: true });
+  sim.update();
+  assert.ok(!lastPaths(app).some((p) => p.startsWith('environment.')));
+  sim.stop();
+});
+
+test('with useRealWeather off (the default) SignalK is not read for weather', (t) => {
+  const { app, sim } = makeSim(tempDir(t));
+  const read = [];
+  app.getSelfPath = (p) => { read.push(p); };
+  sim.start();
+  sim.update();
+  assert.deepEqual(read, []);
+  assert.equal(sim.getState().weatherFeed.enabled, false);
   sim.stop();
 });
 

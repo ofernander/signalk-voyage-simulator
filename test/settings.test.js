@@ -32,6 +32,12 @@ test('the simulation is on by default', () => {
   assert.equal(defaults().simulating, true);
 });
 
+test('built-in weather is the default; real weather is a true/false toggle', () => {
+  assert.equal(defaults().useRealWeather, false);
+  assert.deepEqual(validate({ useRealWeather: true }), { ok: true });
+  assert.equal(validate({ useRealWeather: 'yes' }).ok, false);
+});
+
 test('unknown keys are rejected', () => {
   const r = validate({ resetOnStart: true });
   assert.equal(r.ok, false);

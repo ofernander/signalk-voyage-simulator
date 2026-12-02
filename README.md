@@ -7,10 +7,11 @@
 
 ## Features
 - **Simulation on/off** from a webapp inside the SignalK admin, or full screen. While the simulation is on, the boat is always published: from the moment the plugin starts, a boat sits at the start position with live weather, so test servers have static data without sailing. Off publishes nothing.
-- **Sail, Stop and Reset** for the boat. Stop holds the boat where it is and Sail carries on from there; Reset moves the boat back to the start position, stopped. A stopped boat is published with zero speed, so charts stop moving it.
+- **Sail, Stop and Reset** for the boat. Sail sails the route in the start and destination boxes: if the route has changed it starts a new voyage from the start position, otherwise it carries on from where Stop held the boat. Reset moves the boat back to the start position, stopped. A stopped boat is published with zero speed, so charts stop moving it.
 - **Paste a start and destination** as latitude, longitude. The destination is set in SignalK's course, so navigation apps show bearing, distance and ETA to it.
 - **Realistic sailing**: boat speed from a polar table, leeway, current, and automatic tacking when the destination is upwind.
 - **Synthetic weather**: wind that builds, eases and shifts within ranges you set, plus current and waves.
+- **Real weather**: optionally sail in the real wind, current and waves a weather plugin such as [Virtual Weather Sensors](https://github.com/NearlCrews/signalk-virtual-weather-sensors) publishes to SignalK for the boat's position.
 - **Time acceleration** from slow motion to 1000×, changed live without restarting the voyage.
 - **Survives restarts**: the simulation stays on or off, and a voyage keeps its progress and waits stopped until you press Sail.
 - **Optional auto start** for unattended test rigs: sails on, or starts a new voyage, as soon as the plugin starts (while the simulation is on).
@@ -22,15 +23,35 @@
 1. Install **SignalK-Voyage-Simulator** from the SignalK App Store and restart SignalK.
 2. In the SignalK admin, open **Plugin Config** and enable **SignalK-Voyage-Simulator**.
 3. The simulation is on from the start: the boat is published at rest at the default start position. Open **SignalK-Voyage-Simulator** from the **Webapps** menu. Optionally set the weather and time acceleration on the **Settings** tab.
-4. On the **Voyage** tab, paste a start position and destination, press **Reset** to move the boat there, then **Sail**. Press **Stop simulation** to stop publishing.
+4. On the **Voyage** tab, paste a start position and destination and press **Sail**. Press **Stop simulation** to stop publishing.
 
 Changing the route or settings needs a SignalK admin login; the simulation and boat buttons work with a read/write login. Timing, weather and autopilot changes apply immediately.
+
+### Real weather
+Built-in weather is the default. Tick **Use real weather from SignalK** on the **Settings** tab to sail in real weather instead; the choice is saved with the settings and kept across restarts.
+
+The simulator then reads the weather another plugin publishes for the vessel, such as [Virtual Weather Sensors](https://github.com/NearlCrews/signalk-virtual-weather-sensors). That plugin fetches weather at the vessel's position, which is the simulated boat's, so the weather follows the voyage and updates as often as it fetches.
+
+| Weather | Read from (any source but the simulator's own) |
+|---|---|
+| Wind | `environment.wind.speedOverGround` (or `speedTrue`) and `environment.wind.directionTrue` |
+| Current | `environment.current` |
+| Waves | `environment.water.waves.significantHeight` |
+
+With real weather on, only real values are used; the built-in weather settings are not used at all (they are greyed out). With Virtual Weather Sensors, current and waves need its sea-state option on.
+
+- **Wind** needs both a real speed and a real direction. Without them the boat waits at zero speed.
+- **Current**: without a real current the boat sails with none.
+
+With real weather on, the simulator does not republish the weather itself (`environment.wind.directionTrue`, `environment.current`, waves): the weather plugin's values are the only ones, so those paths have no source conflict. It does publish what the boat's own wind instruments would read, calculated from the real wind and the boat's speed and heading, because weather plugins don't publish these standard paths and chart plotters need them: `environment.wind.speedTrue`, `angleTrueWater`, `speedApparent` and `angleApparent`. Without real wind they are not published. The simulator also publishes the boat's navigation data.
+
+A new wind reading is eased in over a few simulated minutes rather than jumping. The **Conditions** card says which weather is in use and tags each value **Real** with its source, **Not in SignalK**, or **Built-in** when real weather is off.
 
 ### Custom polars
 The simulator uses a built-in 40 ft cruiser by default. To use your own boat, set **Polar File Path** in the plugin config to a file on the server: a header row of true wind angles, then one row per true wind speed (knots) starting with the wind speed, followed by a boat speed (knots) for each angle.
 
 ## Published data
-All values are in SignalK units (m/s, radians, meters), from source `signalk-voyage-simulator`, every update interval while the simulation is on, sailing or at rest. Nothing is published while it is off.
+All values are in SignalK units (m/s, radians, meters), from source `signalk-voyage-simulator`, every update interval while the simulation is on, sailing or at rest. Nothing is published while it is off. With real weather on, the `navigation` paths and the four wind instrument paths are published (see Real weather).
 
 | Path | Value |
 |---|---|
