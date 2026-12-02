@@ -20,6 +20,9 @@
     "appIcon": "./assets/icon-128.png",
     "screenshots": [
       "./assets/screenshots/main.png"
+    ],
+    "recommends": [
+      "signalk-virtual-weather-sensors"
     ]
   },
   "files": [
