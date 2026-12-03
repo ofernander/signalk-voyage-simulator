@@ -498,6 +498,36 @@ test('with useRealWeather off (the default) SignalK is not read for weather', (t
   sim.stop();
 });
 
+// --- GPS data ---------------------------------------------------------------------
+
+test('every delta carries GPS date, time and fix data on the system clock, in both weather modes', (t) => {
+  for (const useRealWeather of [false, true]) {
+    const { app, sim } = makeSim(tempDir(t), { useRealWeather });
+    withSensor(app, {});
+    sim.start();
+    const before = Date.now();
+    sim.update();
+    const values = lastValues(app);
+    const time = Date.parse(values['navigation.datetime']);
+    assert.ok(time >= before && time <= Date.now(), 'system clock');
+    assert.equal(values['navigation.gnss.methodQuality'], 'GNSS Fix');
+    assert.ok(values['navigation.gnss.satellites'] > 0);
+    assert.ok(values['navigation.gnss.satellitesInView'].count > 0);
+    sim.stop();
+  }
+});
+
+test('GPS time stays on the system clock at high time acceleration', (t) => {
+  const { app, sim } = makeSim(tempDir(t), { timeAcceleration: 1000 });
+  sim.start();
+  sim.startVoyage();
+  sim.update();
+  sim.update();
+  const time = Date.parse(lastValues(app)['navigation.datetime']);
+  assert.ok(Math.abs(time - Date.now()) < 5000, 'not advanced by simulated time');
+  sim.stop();
+});
+
 // --- plugin restarts -------------------------------------------------------------
 
 /** Sail a voyage a few ticks in dir and stop the plugin mid-voyage. */

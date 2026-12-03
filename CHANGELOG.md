@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Simulated GPS receiver data on every update while simulating: `navigation.datetime` from the system clock (UTC, not advanced by time acceleration), and `navigation.gnss` type, fix quality, integrity, satellites used, HDOP, PDOP, antenna altitude and satellites in view. The satellites move slowly across the sky, so the numbers change like a real receiver's.
+- The App Store listing recommends [Virtual Weather Sensors](https://github.com/NearlCrews/signalk-virtual-weather-sensors) as a companion plugin for real weather.
+
 ## 0.2.0
 
 - Simulation on/off switch in the webapp. While it is on (the default), the boat is always published, including at rest from the moment the plugin starts, so test servers have static data without sailing a voyage. Off publishes nothing. The switch is kept across SignalK restarts. Stopping the simulation while the boat is sailing and starting it again carries on sailing from where it was.

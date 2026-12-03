@@ -55,6 +55,7 @@ const path = require('node:path');
 const polars = require('./polars');
 const navigation = require('./navigation');
 const weather = require('./weather');
+const gnss = require('./gnss');
 const { parsePosition } = require('./settings');
 const { ObservedWeather } = require('./observations');
 
@@ -667,7 +668,9 @@ class VoyageSimulator {
       { path: 'navigation.speedOverGround', value: this.state.sog },
       { path: 'navigation.speedThroughWater', value: stw },
       { path: 'navigation.headingTrue', value: heading },
-      { path: 'navigation.leewayAngle', value: this.state.drift }
+      { path: 'navigation.leewayAngle', value: this.state.drift },
+      // Date, time and fix data from a simulated GPS receiver, on the system clock
+      ...gnss.gnssValues(Date.now())
     ];
     // The boat's own wind instruments: true and apparent wind relative to
     // the boat, calculated from the wind (built-in or real) and the boat's

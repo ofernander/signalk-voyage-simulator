@@ -13,6 +13,7 @@
 - **Synthetic weather**: wind that builds, eases and shifts within ranges you set, plus current and waves.
 - **Real weather**: optionally sail in the real wind, current and waves a weather plugin such as [Virtual Weather Sensors](https://github.com/NearlCrews/signalk-virtual-weather-sensors) publishes to SignalK for the boat's position.
 - **Time acceleration** from slow motion to 1000×, changed live without restarting the voyage.
+- **Simulated GPS receiver**: GPS date and time from the system clock, fix quality, dilution, and satellites in view that move slowly across the sky, so apps that check for a GPS fix work.
 - **Survives restarts**: the simulation stays on or off, and a voyage keeps its progress and waits stopped until you press Sail.
 - **Optional auto start** for unattended test rigs: sails on, or starts a new voyage, as soon as the plugin starts (while the simulation is on).
 
@@ -61,6 +62,12 @@ All values are in SignalK units (m/s, radians, meters), from source `signalk-voy
 | `navigation.speedOverGround` | Speed over ground |
 | `navigation.speedThroughWater` | Boat speed from the polars |
 | `navigation.leewayAngle` | Leeway, negative to port |
+| `navigation.datetime` | GPS date and time: the system clock in UTC, not advanced by time acceleration |
+| `navigation.gnss.type`, `methodQuality`, `integrity` | `GPS`, `GNSS Fix`, `no Integrity checking` |
+| `navigation.gnss.satellites` | Satellites used in the fix (those above 10° with SNR over 30) |
+| `navigation.gnss.horizontalDilution`, `positionDilution` | HDOP 0.8–1.4, PDOP 1.6 × HDOP |
+| `navigation.gnss.antennaAltitude` | About 2 m |
+| `navigation.gnss.satellitesInView` | `{ count, satellites: [{ id, elevation, azimuth, SNR }] }`: about 11 GPS satellites that move slowly across the sky on the system clock. As SignalK's NMEA 0183 and 2000 converters publish it; not in the SignalK specification document. |
 | `environment.wind.speedTrue` | True wind speed |
 | `environment.wind.directionTrue` | True wind direction |
 | `environment.wind.angleTrueWater` | True wind angle, negative to port |
