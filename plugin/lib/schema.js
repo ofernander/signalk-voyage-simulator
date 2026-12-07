@@ -20,7 +20,7 @@ module.exports = {
     telemetry: {
       type: 'boolean',
       title: 'Send anonymous usage statistics',
-      description: 'Sends a small anonymous daily ping with the plugin version, environment and a summary of settings. No vessel name, position or personal data is sent, and your IP address is not stored with it. See "Usage statistics / Telemetry" in the README for the full list.',
+      description: 'See "Usage statistics" in the README.',
       default: true
     }
   }
