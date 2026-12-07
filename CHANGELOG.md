@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Anonymous usage statistics: once a day the plugin sends a random install ID, its version, the Signal K server and Node.js versions, OS, CPU architecture and a few settings (see "Usage statistics / Telemetry" in the README). Turn it off with **Send anonymous usage statistics** in the plugin config.
 - Fixed: setting the voyage destination in SignalK's course failed with "Unable to retrieve vessel position!" when a saved voyage was restored at startup, or an auto-started voyage sailed straight away, because the server needs the boat's position first. The destination is now set right after the simulator publishes its position. A voyage restored while the simulation is off gets its destination when the simulation is started.
