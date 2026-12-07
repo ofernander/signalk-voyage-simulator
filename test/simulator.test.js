@@ -808,16 +808,31 @@ test('deltas carry no source object, so SignalK names the source by the plugin i
 
 // --- Course API destination ------------------------------------------------------
 
-/** makeSim with app.setDestination recording its calls (or failing). */
+/**
+ * makeSim with app.setDestination recording its calls (or failing). Like the
+ * real server's Course API, it refuses a destination until the vessel's
+ * position has been published (signalk-server src/api/course/index.ts reads
+ * navigation.position to start the leg).
+ */
 function withCourseApi(dir, overrides = {}, { fail = false } = {}) {
   const made = makeSim(dir, overrides);
   made.destinations = [];
+  let positionPublished = false;
+  const handleMessage = made.app.handleMessage;
+  made.app.handleMessage = (id, delta) => {
+    if (delta.updates[0].values.some((v) => v.path === 'navigation.position')) positionPublished = true;
+    handleMessage(id, delta);
+  };
   made.app.setDestination = async (dest) => {
+    if (!positionPublished) throw new Error('Error: Unable to retrieve vessel position!');
     made.destinations.push(dest);
     if (fail) throw new Error('course rejected');
   };
   return made;
 }
+
+/** Errors the simulator logged about setting the destination. */
+const courseErrors = (app) => app.calls.error.filter((e) => /course destination/.test(e));
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -838,7 +853,9 @@ test('restoring a stopped voyage sets the destination again; arrived does not', 
 
   const stopped = withCourseApi(dir);
   stopped.sim.start();
+  await settle();
   assert.equal(stopped.destinations.length, 1);
+  assert.deepEqual(courseErrors(stopped.app), [], 'set after the position was published, so the server accepts it');
   stopped.sim.stop();
 
   const route = { startPosition: '37.8, -122.4', endPosition: '37.8001, -122.4' };
@@ -854,6 +871,38 @@ test('restoring a stopped voyage sets the destination again; arrived does not', 
   assert.equal(arrived.sim.phase, 'arrived');
   assert.equal(arrived.destinations.length, 0);
   arrived.sim.stop();
+});
+
+test('a voyage carried on by auto start sets its destination after the first update publishes the position', async (t) => {
+  const dir = tempDir(t);
+  sailThenStop(dir);
+  const { app, sim, destinations } = withCourseApi(dir, { autoStart: true });
+  sim.start();
+  assert.equal(sim.phase, 'sailing');
+  assert.equal(destinations.length, 0, 'nothing published yet, so not asked for yet');
+  sim.update();
+  await settle();
+  assert.deepEqual(destinations, [{ position: DESTINATION, arrivalCircle: 100 }]);
+  assert.deepEqual(courseErrors(app), []);
+  sim.stop();
+});
+
+test('a voyage restored with the simulation off gets its destination when the simulation starts', async (t) => {
+  const dir = tempDir(t);
+  sailThenStop(dir);
+  const { app, sim, destinations } = withCourseApi(dir, { simulating: false });
+  sim.start();
+  await settle();
+  assert.equal(destinations.length, 0, 'nothing is published while off');
+  sim.startSimulation();
+  await settle();
+  assert.equal(destinations.length, 1);
+  sim.stopSimulation();
+  sim.startSimulation();
+  await settle();
+  assert.equal(destinations.length, 1, 'only once per plugin start');
+  assert.deepEqual(courseErrors(app), []);
+  sim.stop();
 });
 
 test('reset sets the destination in the Course API again', (t) => {

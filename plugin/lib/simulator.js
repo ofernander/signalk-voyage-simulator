@@ -47,8 +47,10 @@
  * With the setCourse setting on, the destination is also set in SignalK's
  * Course API (app.setDestination) when a voyage is created or restored
  * sailing or stopped, so the server's own course calculations run on the
- * simulated voyage. It is never cleared, as on a real boat after arrival; the
- * next voyage replaces it.
+ * simulated voyage. The server needs the vessel's position to set one (it
+ * starts the leg there), so the destination is set right after the next
+ * publish rather than at once. It is never cleared, as on a real boat after
+ * arrival; the next voyage replaces it.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -95,6 +97,8 @@ class VoyageSimulator {
     this.intervalHandle = null;
     this.loopMs = null;
     this.tickCount = 0;
+    this.courseDestinationDue = false; // set the destination after the next publish
+    this.courseDestinationSent = false; // set at least once since the plugin started
     this.observed = new ObservedWeather(app, { ownSource: providerId });
     this.lastObserved = null;   // real weather read on the last tick
     this.statePath = path.join(app.getDataDirPath(), STATE_FILE);
@@ -128,7 +132,7 @@ class VoyageSimulator {
       }
       if (this.placeBoatIfIdle()) return;
       if (this.phase === 'sailing' || this.phase === 'stopped') {
-        this.setCourseDestination();
+        this.courseDestinationDue = true;
       }
       if (this.phase !== 'sailing') {
         this.publishStopped();
@@ -151,6 +155,10 @@ class VoyageSimulator {
     if (this.isSimulating()) return { ok: false, error: 'already_simulating' };
     this.settings.update({ simulating: true });
     if (!this.placeBoatIfIdle()) {
+      // A voyage restored while the simulation was off has had no destination set yet
+      if (!this.courseDestinationSent && (this.phase === 'sailing' || this.phase === 'stopped')) {
+        this.courseDestinationDue = true;
+      }
       if (this.phase !== 'sailing') this.publishStopped();
       this.syncLoop();
       this.reportStatus();
@@ -254,15 +262,18 @@ class VoyageSimulator {
       heading: navigation.calculateBearing(start.latitude, start.longitude, destination.latitude, destination.longitude),
       elapsed: 0
     });
+    // Before setPhase, so a stopped boat's publish in setPhase sets it at once
+    this.courseDestinationDue = true;
     this.setPhase(phase);
-    this.setCourseDestination();
     this.app.debug(`New voyage from ${s.startPosition} to ${s.endPosition}, ${phase}`);
   }
 
   /**
    * Set the voyage destination in SignalK's Course API, if the setCourse
    * setting is on and the server provides app.setDestination (older servers
-   * do not). Failures are logged and do not affect the voyage.
+   * do not). Called by sendDeltas once courseDestinationDue is set, so the
+   * boat's position is already in SignalK. Failures are logged and do not
+   * affect the voyage.
    */
   setCourseDestination() {
     if (!this.settings.get().setCourse) return;
@@ -706,6 +717,13 @@ class VoyageSimulator {
       }]
     });
     this.app.debug(`Sent deltas: position=${position.latitude},${position.longitude} sog=${this.state.sog}`);
+
+    // The boat's position is in SignalK now, which the Course API needs
+    if (this.courseDestinationDue) {
+      this.courseDestinationDue = false;
+      this.courseDestinationSent = true;
+      this.setCourseDestination();
+    }
   }
 }
 
