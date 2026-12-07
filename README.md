@@ -87,3 +87,22 @@ cd ~/.signalk
 npm link signalk-voyage-simulator
 ```
 Then restart SignalK and follow steps 2 to 4 above. Run the tests with `npm test`.
+
+## Usage statistics / Telemetry
+Out of simple curiosity this app collects and sends anonymous usage statistics which includes the following.
+
+What is sent:
+- A random ID generated on first run (not derived from your device, account or anything about you)
+- The plugin version, and the Signal K server version
+- Node.js major version, operating system and CPU architecture
+- App specific settings:
+  - which options are switched on: real weather, auto start, setting the destination in SignalK's course, sailing upwind angles and tacking
+  - whether a custom polar file is set (never the path itself), and whether the SignalK server offers the Course API to plugins
+  - the time acceleration as a range, such as 11-100, not the exact value
+- Your IP address, stored with each ping for up to 30 days solely to detect and block abuse, then erased. It is never shown in any statistics.
+
+What is **not** sent: names, location data/position (including the simulated route and positions), vessel name, MMSI, or ANY other personal data.
+
+Data collected is never given to a 3rd party in any form.
+
+>**To turn telemetry off: in the SignalK admin, open **Plugin Config** → **SignalK-Voyage-Simulator** and untick **Send anonymous usage statistics**.**

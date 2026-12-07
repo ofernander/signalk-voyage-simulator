@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Anonymous usage statistics: once a day the plugin sends a random install ID, its version, the Signal K server and Node.js versions, OS, CPU architecture and a few settings (see "Usage statistics / Telemetry" in the README). Turn it off with **Send anonymous usage statistics** in the plugin config.
+
 ## 0.3.0
 
 - Simulated GPS receiver data on every update while simulating: `navigation.datetime` from the system clock (UTC, not advanced by time acceleration), and `navigation.gnss` type, fix quality, integrity, satellites used, HDOP, PDOP, antenna altitude and satellites in view. The satellites move slowly across the sky, so the numbers change like a real receiver's.
